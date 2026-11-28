@@ -2,7 +2,7 @@
 
 Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI 2026 de Desarrollo de Software (UTN FRRe). Cumple el contrato que compartimos con el Grupo 11, que está en el submódulo `contratos`, en `contratos/contratos/m7_tarifas/openapi.yml`. Por ahora el submódulo apunta a la versión 1.1.0 del contrato, la del PR #19 de la cátedra (medios de pago del cliente), que todavía no se aceptó; cuando se acepte, vuelve a apuntar al contrato oficial.
 
-**Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token de Keycloak y su permiso. Faltan sumar en `keycloak/` el archivo del realm `ds-2026-realm` (el de la cátedra todavía no tiene los permisos de M7) y los eventos con RabbitMQ, que son del TP2.
+**Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token del Keycloak de la cátedra y su permiso. Además, M7 cobra los viajes que M6 publica por RabbitMQ, guarda en Redis la regla de tarifa activa, escribe sus logs en JSON y GitHub corre sus pruebas en cada cambio. Falta que el realm de la cátedra tenga los permisos de M7, y avisarle a M8 de los pagos y reembolsos.
 
 ## Integrantes
 
@@ -38,9 +38,9 @@ Según la consigna, M7 se encarga de la estimación, el cobro, la cancelación, 
 | M1 Identidad y Acceso (Keycloak) | Emite los tokens. M7 controla el permiso de cada ruta y, si el token es de una persona, su rol |
 | M5 Solicitud y Despacho | Pide la estimación antes de confirmar un viaje |
 | M9 Reservas | Pide la estimación de una reserva y registra el cargo o el reembolso de una reserva cancelada |
-| M6 Viajes | Cuando el viaje termina, registra la tarifa final y el pago. Si una cancelación lleva cargo, lo registra |
+| M6 Viajes | Cuando el viaje termina, registra la tarifa final y el pago. Si una cancelación lleva cargo, lo registra. Lo puede hacer por HTTP o con sus eventos en RabbitMQ (ver [Eventos](#eventos)) |
 | M4 Ubicación | No la llama M7: la distancia y el tiempo los mandan M5, M6 y M9, que los obtienen de M4 |
-| M8 Notificaciones | Va a recibir los eventos de M7 cuando llegue la mensajería, en el TP2 |
+| M8 Notificaciones | Va a recibir de M7 los pagos aprobados y los reembolsos. Falta acordar con M8 de dónde sale el contacto del cliente |
 | Pasarela de pago (simulada) | M7 le pide los cobros con tarjeta o billetera virtual, y ella avisa si los aprobó o los rechazó |
 | Operadores | Configuran las reglas de tarifa, hacen reembolsos y generan las liquidaciones |
 | Clientes | Registran sus medios de pago y consultan sus pagos |
@@ -54,9 +54,13 @@ Según la consigna, M7 se encarga de la estimación, el cobro, la cancelación, 
 | Pydantic | Validar los cuerpos con los esquemas del contrato |
 | PyJWT | Validar los tokens de Keycloak con sus claves públicas |
 | SQLAlchemy y PostgreSQL 16 | La base de datos propia de M7 |
-| Keycloak 24 | El M1 en local, que emite los tokens |
-| Docker y Docker Compose | Levantar la API, su base y Keycloak con un solo comando |
+| Keycloak 23.0.6 | El M1 de la cátedra, que emite los tokens. Corre en local con su realm |
+| RabbitMQ 3.13 y pika | Recibir los eventos de M6 ([decisión 0002](docs/decisiones/0002-rabbitmq-eventos-de-m6.md)) |
+| Redis 7.4 | Guardar la regla de tarifa activa para las estimaciones ([decisión 0003](docs/decisiones/0003-redis-regla-activa.md)) |
+| Docker y Docker Compose | Levantar todo M7 con un solo comando |
 | pytest | Pruebas unitarias y de integración |
+| GitHub Actions | Correr las pruebas y construir la imagen en cada cambio |
+| k6 | Medir el rendimiento del recorrido crítico |
 | OpenAPI 3.1 | El contrato de la API |
 
 ## Arquitectura
@@ -79,6 +83,8 @@ PostgreSQL, propia de M7: los demás módulos no consultan sus tablas, usan la A
 | `movimientos_pago` | El historial de cada pago: registro, aprobación, rechazo y reembolsos, con quién lo hizo (RF-7.7). No se modifica ni se borra |
 | `reembolsos` | Los reembolsos totales o parciales de cada pago (RF-7.5) |
 | `liquidaciones` | Las liquidaciones de cada beneficiario por período, con sus pagos e importes (RF-7.8). Cada pago anota en qué liquidación está |
+| `eventos_procesados` | El `eventId` de cada evento de M6 que M7 ya procesó, con lo que hizo: un evento repetido no se procesa dos veces (RNF-09) |
+| `viajes_de_m6` | El tipo de vehículo, el cliente y la reserva de cada viaje que creó M6, para calcular el cargo si se cancela |
 
 ## API
 
@@ -117,7 +123,7 @@ Las rutas del contrato. El detalle de cada una (cuerpos, respuestas y errores) e
 
 Cada ruta, menos `GET /health` y el aviso de la pasarela, pide un token de Keycloak (M1) en `Authorization: Bearer <token>` con el permiso que dice el contrato (`tarifas:read`, `pagos:write`, etc.). M7 controla la firma del token con las claves públicas de Keycloak, que no esté vencido y que sea del realm `ds-2026-realm`. Sin token, o con uno inválido, responde `401`; sin el permiso, `403`; si Keycloak no responde, `503`.
 
-Si el token es de una persona, M7 también mira su rol (RF-1.3), en `realm_access.roles`:
+Si el token es de una persona, M7 también mira su rol (RF-1.3), en `realm_access.roles` o en `roles`, donde los pone el realm de la cátedra:
 
 - un `CLIENTE` solo ve sus pagos y maneja sus medios de pago; no puede registrar pagos, cargos ni reembolsos;
 - un `CONDUCTOR` solo ve sus liquidaciones y su saldo;
@@ -125,7 +131,14 @@ Si el token es de una persona, M7 también mira su rol (RF-1.3), en `realm_acces
 
 El `sub` del token de la persona es su `cliente_id` o su `beneficiario_id`. Los módulos usan su cuenta de servicio, sin esos roles.
 
-El realm de la cátedra todavía no tiene los permisos de M7. Mientras tanto, para desarrollar o integrarse con otro módulo, se puede poner `AUTH_DISABLED=true` en el `.env`: M7 deja de pedir el token.
+Docker Compose levanta el Keycloak de la cátedra con su realm, que lee del submódulo (`contratos/keycloak/realm-config`). Cada grupo pide su token con su cliente; el `client_secret` está en ese archivo:
+
+```bash
+curl -X POST http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/token \
+  -d grant_type=client_credentials -d client_id=grupo-06 -d client_secret=<client_secret de grupo-06>
+```
+
+El realm de la cátedra todavía no tiene los permisos de M7: con ese token, M7 responde `403`. Mientras tanto, para desarrollar o integrarse con otro módulo, se puede poner `AUTH_DISABLED=true` en el `.env`: M7 deja de pedir el token.
 
 ## Pasarela de pago simulada
 
@@ -142,7 +155,31 @@ Con `"estado": "rechazado"`, el pago queda rechazado y el viaje se puede volver 
 
 ## Eventos
 
-M7 propone para el catálogo común de eventos (RNF-03): pago aprobado, pago rechazado, reembolso registrado, cargo por cancelación registrado y liquidación generada. Sus nombres y su formato los define el catálogo común. La mensajería con RabbitMQ llega en el TP2.
+M7 escucha por RabbitMQ los eventos que publica M6 (RNF-10), con el formato del contrato oficial de M6: exchange `m6.events`, cola `m7.trips`.
+
+| Evento de M6 | Qué hace M7 |
+| --- | --- |
+| `TripCreated` | Guarda el tipo de vehículo y la reserva del viaje |
+| `TripCompleted` | Calcula la tarifa final y registra el pago, con el medio predeterminado del cliente o en efectivo |
+| `TripCancelled` | Registra el cargo si el cliente canceló con el conductor en el lugar, o si el conductor canceló porque el cliente no se presentó |
+
+Cada evento se procesa una sola vez, aunque llegue repetido (RNF-09). Si M6 ya registró el pago por HTTP, el evento no lo repite. Lo que no se puede procesar va a la cola `m7.trips.fallidos`. El detalle está en el [catálogo de eventos](docs/catalogo-eventos.md).
+
+Lo escucha `m7-consumidor`, un servicio aparte con el mismo código que la API. La consola de RabbitMQ está en http://localhost:15672 (usuario y clave del `.env`): ahí se puede publicar un evento a mano en `m6.events` para probar.
+
+## Caché de la regla activa
+
+La estimación busca la regla de tarifa activa primero en Redis (RNF-11). La guarda 60 segundos y la borra apenas un operador crea o cambia una regla. La tarifa final y los cargos siempre leen la base. Si Redis no responde, M7 usa la base (RNF-13). El detalle está en la [decisión 0003](docs/decisiones/0003-redis-regla-activa.md).
+
+## Logs
+
+Cada línea del log es un objeto JSON (RNF-14) con la fecha, el nivel, el mensaje y el `request_id` de la solicitud (el `X-Request-Id`). Si se conocen, también lleva el `viaje_id`, la `reserva_id`, el `pago_id` o la `liquidacion_id`. Cada solicitud deja una línea con su método, su ruta, su estado y cuánto tardó:
+
+```json
+{"fecha": "2026-11-28T19:04:56.387+00:00", "nivel": "INFO", "logger": "m7", "mensaje": "Solicitud atendida", "request_id": "pedido-123", "pago_id": "5cb3f3bf-9694-4989-94a6-ff2e91b39450", "metodo": "GET", "ruta": "/api/v1/pagos/5cb3f3bf-9694-4989-94a6-ff2e91b39450", "estado": 200, "duracion_ms": 4.1}
+```
+
+Nunca se escriben tokens, claves, encabezados, parámetros de la URL ni cuerpos (RNF-19).
 
 ## Cómo levantarlo con Docker
 
@@ -161,7 +198,7 @@ Hace falta Docker Desktop.
    cp .env.example .env
    ```
 
-3. Levantar la API, su base de datos y Keycloak:
+3. Levantar M7: la API, el consumidor de eventos, la base de datos, Redis, RabbitMQ y Keycloak:
 
    ```bash
    docker compose up --build -d
@@ -171,9 +208,10 @@ Hace falta Docker Desktop.
 4. Probar:
    - http://localhost:8000/health responde `{"status": "ok"}`;
    - http://localhost:8000/docs muestra la API para probarla;
-   - http://localhost:8080 es la consola de Keycloak (usuario `admin` y la clave del `.env`).
+   - http://localhost:8080 es la consola de Keycloak (usuario `admin` y la clave del `.env`);
+   - http://localhost:15672 es la consola de RabbitMQ (usuario y clave del `.env`).
 
-Para ver qué hace la API: `docker compose logs -f m7-api`. Para apagar todo: `docker compose down` (con `-v` también se borran los datos de la base).
+Para ver qué hace la API: `docker compose logs -f m7-api`; y el consumidor de eventos: `docker compose logs -f m7-consumidor`. Para apagar todo: `docker compose down` (con `-v` también se borran los datos de la base).
 
 ## Cómo correrlo sin Docker
 
@@ -211,7 +249,24 @@ pytest
 
 `tests/test_contrato.py` controla que cada operación de la API esté en el contrato oficial. Se saltea mientras el submódulo no tenga el contrato con sus rutas.
 
+Las pruebas de la caché y de los eventos usan un Redis y un RabbitMQ de verdad si están `PRUEBAS_REDIS_URL` y `PRUEBAS_RABBITMQ_URL`. Si no, usan un Redis en memoria y le pasan los eventos directo al consumidor.
+
 Casi todas las pruebas corren sin token (`AUTH_DISABLED=true`) para probar las reglas de negocio. `tests/test_seguridad.py` vuelve a pedir el token: levanta un "Keycloak de prueba" que publica una clave pública, firma los tokens con su clave privada y controla que cada ruta pida el permiso del contrato.
+
+## Integración continua
+
+En cada PR y en cada cambio en `main`, GitHub Actions ([.github/workflows/m7.yml](.github/workflows/m7.yml), RNF-17):
+
+1. corre las pruebas con SQLite;
+2. las vuelve a correr con PostgreSQL, Redis y RabbitMQ de verdad (RNF-07);
+3. construye la imagen de la API;
+4. en `main`, la publica en GitHub Container Registry, con la versión y el commit (RNF-04).
+
+El resultado se ve en la pestaña **Actions** del repo y en cada PR.
+
+## Rendimiento
+
+La meta del recorrido crítico de M7 (RNF-16), cómo medirla con k6 y el último resultado están en [rendimiento/README.md](rendimiento/README.md). El 28/11/2026, con 20 solicitudes a la vez, el 95% de las estimaciones respondió en 104 ms y el 95% de los pagos en 286 ms, sin errores.
 
 ## Dependencias
 
@@ -227,6 +282,10 @@ Casi todas las pruebas corren sin token (`AUTH_DISABLED=true`) para probar las r
 | `PASARELA_WEBHOOK_SECRET` | Clave que manda la pasarela simulada en `X-Webhook-Secret` |
 | `COMISION_PLATAFORMA` | Comisión de las liquidaciones (`0.20` es 20%) |
 | `KEYCLOAK_ISSUER_URI`, `KEYCLOAK_JWKS_URI` | Quién emite los tokens y de dónde se bajan sus claves públicas. Ya vienen en `docker-compose.yml` |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Usuario y clave de RabbitMQ |
+| `REDIS_URL`, `RABBITMQ_URL` | Conexión a Redis y a RabbitMQ. Ya vienen en `docker-compose.yml`. Sin `REDIS_URL`, M7 funciona sin caché |
+| `CACHE_REGLA_SEGUNDOS` | Cuánto dura guardada la regla activa en Redis (60 de fábrica) |
+| `EVENTOS_M6_EXCHANGE`, `EVENTOS_M6_COLA` | El exchange de M6 y la cola de M7 (`m6.events` y `m7.trips` de fábrica) |
 | `DATABASE_URL` | Conexión a la base, solo para correr sin Docker |
 
 ## Estructura
@@ -236,17 +295,22 @@ contratos/            submódulo con los contratos de la cátedra
 m7-tarifas/           el servicio
   app/main.py         arranca FastAPI y suma las rutas
   app/core/           lo común a todas las rutas: configuración, base de datos, errores,
-                      X-Request-Id, control de cuerpos, paginación e Idempotency-Key
+                      X-Request-Id, logs, caché, control de cuerpos, paginación e Idempotency-Key
   app/routers/        las rutas, agrupadas como en el contrato
   app/schemas/        los cuerpos del contrato
   app/models/         las tablas de la base
   app/services/       las reglas de negocio
+  app/eventos/        el consumidor de los eventos de M6
   tests/              pruebas
-keycloak/             el realm ds-2026-realm que importa Keycloak al arrancar
+rendimiento/          la prueba de carga con k6 y sus resultados
+.github/workflows/    la integración continua
 docs/arquitectura.md  diagramas de contexto, de capas y del recorrido de un viaje
+docs/catalogo-eventos.md  los eventos que M7 recibe y manda
 docs/decisiones/      registro de decisiones
 ```
 
 ## Decisiones
 
 - [0001. Python y FastAPI](docs/decisiones/0001-python-fastapi.md)
+- [0002. M7 cobra los viajes con los eventos de M6 por RabbitMQ](docs/decisiones/0002-rabbitmq-eventos-de-m6.md)
+- [0003. Redis guarda la regla de tarifa activa para las estimaciones](docs/decisiones/0003-redis-regla-activa.md)
