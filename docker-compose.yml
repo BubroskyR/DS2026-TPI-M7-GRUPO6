@@ -1,14 +1,18 @@
-# Levanta M7 completo en local: la API, su base de datos y Keycloak (M1).
+# Levanta M7 completo en local: la API, el consumidor de eventos, su base de
+# datos, Redis, RabbitMQ y Keycloak (M1).
 # Uso: cp .env.example .env, completar las claves y docker compose up --build -d
+
+x-base-de-m7: &base-de-m7
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-m7}:${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en el .env}@m7-db:5432/${POSTGRES_DB:-m7}
 
 services:
   m7-api:
     build: ./m7-tarifas
-    image: m7-tarifas:0.2.0
+    image: m7-tarifas:0.3.0
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-m7}:${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en el .env}@m7-db:5432/${POSTGRES_DB:-m7}
+      <<: *base-de-m7
       # Los tokens se piden desde la computadora (localhost), pero la API baja
       # las claves de Keycloak por la red interna de Docker (keycloak:8080).
       KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/ds-2026-realm
@@ -16,8 +20,27 @@ services:
       AUTH_DISABLED: ${AUTH_DISABLED:-false}
       PASARELA_WEBHOOK_SECRET: ${PASARELA_WEBHOOK_SECRET:?Falta PASARELA_WEBHOOK_SECRET en el .env}
       COMISION_PLATAFORMA: ${COMISION_PLATAFORMA:-0.20}
+      # Caché de la regla activa (RNF-11). Si Redis no anda, la API usa la base.
+      REDIS_URL: redis://m7-redis:6379/0
     depends_on:
       m7-db:
+        condition: service_healthy
+      m7-redis:
+        condition: service_started
+    restart: unless-stopped
+
+  m7-consumidor:
+    # El mismo código que la API: escucha los eventos de M6 en RabbitMQ (RNF-10).
+    build: ./m7-tarifas
+    image: m7-tarifas:0.3.0
+    command: ["python", "-m", "app.eventos.consumidor"]
+    environment:
+      <<: *base-de-m7
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-m7}:${RABBITMQ_PASSWORD:?Falta RABBITMQ_PASSWORD en el .env}@m7-rabbitmq:5672/%2F
+    depends_on:
+      m7-db:
+        condition: service_healthy
+      m7-rabbitmq:
         condition: service_healthy
     restart: unless-stopped
 
@@ -38,17 +61,47 @@ services:
       retries: 10
     restart: unless-stopped
 
+  m7-redis:
+    image: redis:7.4.1
+    restart: unless-stopped
+
+  m7-rabbitmq:
+    # Con la consola web en http://localhost:15672 (usuario y clave del .env).
+    image: rabbitmq:3.13.7-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-m7}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Falta RABBITMQ_PASSWORD en el .env}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   keycloak:
-    image: quay.io/keycloak/keycloak:24.0.0
+    # El Keycloak (M1) de la cátedra: la misma versión y el mismo realm, que se
+    # lee del submódulo contratos (contratos/keycloak/realm-config). Las claves
+    # de los clientes quedan en ese archivo de la cátedra, no en este repo.
+    image: quay.io/keycloak/keycloak:23.0.6
     command: ["start-dev", "--import-realm"]
     environment:
+      # Como en la cátedra: los tokens dicen que los emitió localhost:8080,
+      # aunque la API baje las claves por la red interna (keycloak:8080).
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_PORT: 8080
+      KC_HOSTNAME_STRICT_BACKCHANNEL: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Falta KEYCLOAK_ADMIN_PASSWORD en el .env}
     ports:
       - "8080:8080"
     volumes:
-      # Acá va ds-2026-realm.json, el realm con los permisos de M7.
-      - ./keycloak:/opt/keycloak/data/import
+      - ./contratos/keycloak/realm-config:/opt/keycloak/data/import:ro
 
 volumes:
   m7-db-datos:

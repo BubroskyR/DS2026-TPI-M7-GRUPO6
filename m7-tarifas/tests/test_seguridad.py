@@ -76,8 +76,13 @@ def con_tokens(monkeypatch, keycloak_de_prueba):
     monkeypatch.setattr(settings, "keycloak_jwks_uri", keycloak_de_prueba)
 
 
-def token(*permisos, roles=(), sub=None, clave=CLAVE_PRIVADA, **cambios) -> dict:
-    """Encabezado Authorization con un token firmado, como los que emite Keycloak."""
+def token(
+    *permisos, roles=(), sub=None, clave=CLAVE_PRIVADA, como_la_catedra=False, **cambios
+) -> dict:
+    """Encabezado Authorization con un token firmado, como los que emite Keycloak.
+
+    Con `como_la_catedra`, los roles van en "roles", como en el realm de la cátedra.
+    """
     ahora = int(time.time())
     datos = {
         "iss": EMISOR,
@@ -85,7 +90,7 @@ def token(*permisos, roles=(), sub=None, clave=CLAVE_PRIVADA, **cambios) -> dict
         "iat": ahora,
         "exp": ahora + 300,
         "scope": " ".join(("openid", *permisos)),
-        "realm_access": {"roles": list(roles)},
+        **({"roles": list(roles)} if como_la_catedra else {"realm_access": {"roles": list(roles)}}),
         **cambios,
     }
     firmado = jwt.encode(datos, clave, algorithm="RS256", headers={"kid": KID})
@@ -263,6 +268,21 @@ def test_un_cliente_solo_ve_sus_pagos(cliente, con_regla):
     assert el_mio.status_code == 200
     for respuesta in (lista_de_otro, el_de_otro, historial_de_otro, reembolsos_de_otro):
         assert respuesta.status_code == 403
+
+
+def test_lee_los_roles_donde_los_pone_el_realm_de_la_catedra(cliente, con_regla):
+    # El realm ds-2026-realm de la cátedra pone los roles en "roles", no en realm_access.
+    yo = str(uuid.uuid4())
+    mio = pagar(cliente, cliente_id=yo)
+    pagar(cliente)
+    como_cliente = token("pagos:read", roles=["CLIENTE"], sub=yo, como_la_catedra=True)
+    como_modulo = token("pagos:read", roles=["tarifas-be"], como_la_catedra=True)
+
+    lista = cliente.get(PAGOS, headers=como_cliente)
+    todos = cliente.get(PAGOS, headers=como_modulo)
+
+    assert [p["id"] for p in lista.json()["items"]] == [mio["id"]]
+    assert todos.json()["total_elementos"] == 2
 
 
 def test_un_operador_ve_todos_los_pagos(cliente, con_regla):

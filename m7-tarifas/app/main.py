@@ -3,16 +3,18 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models  # noqa: F401  (registra las tablas antes de crearlas)
-from app.core import db
+from app.core import db, registro
 from app.core.cuerpo import ControlDeCuerpoMiddleware
 from app.core.errores import registrar_manejadores
-from app.core.request_id import RequestIdMiddleware
+from app.core.request_id import RequestIdMiddleware, anotar_ids_de_la_ruta
 from app.routers import cancelaciones, liquidaciones, medios_pago, pagos, reembolsos, salud, tarifas
 
+# Los logs salen en JSON, con el X-Request-Id de cada solicitud (RNF-14).
+registro.configurar()
 log = logging.getLogger("m7")
 
 
@@ -29,8 +31,9 @@ async def ciclo_de_vida(app: FastAPI):
 
 app = FastAPI(
     title="M7: Tarifas, Pagos y Liquidaciones",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=ciclo_de_vida,
+    dependencies=[Depends(anotar_ids_de_la_ruta)],
 )
 # El último middleware que se agrega es el primero que recibe la solicitud:
 # así el X-Request-Id también va en las respuestas 413 y 415.

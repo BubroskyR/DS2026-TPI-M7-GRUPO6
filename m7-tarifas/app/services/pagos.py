@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import registro
 from app.core.db import ahora
 from app.core.errores import ErrorDeDominio, NoEncontrado
 from app.core.idempotencia import ejecutar_una_vez
@@ -40,6 +41,7 @@ def registrar_pago(
 
 
 def _registrar_pago(sesion: Session, datos: esquemas.PagoNuevo, usuario: Usuario) -> dict:
+    registro.anotar(viaje_id=datos.viaje_id, reserva_id=datos.reserva_id)
     # M7 calcula los importes y no acepta totales ajenos (filmina DS-04): el
     # monto tiene que ser el total de la tarifa final del viaje.
     tarifa = sesion.get(TarifaFinal, datos.viaje_id)
@@ -111,6 +113,7 @@ def registrar_cargo(
 def _registrar_cargo(
     sesion: Session, datos: esquemas.CargoCancelacionNuevo, usuario: Usuario
 ) -> dict:
+    registro.anotar(viaje_id=datos.viaje_id, reserva_id=datos.reserva_id)
     # El importe lo calcula M7: el monto fijo de la regla activa del tipo de vehículo.
     regla = regla_activa(sesion, datos.tipo_vehiculo)
     if regla.cargo_cancelacion == 0:
@@ -157,6 +160,7 @@ def procesar_aviso(sesion: Session, aviso: esquemas.AvisoPasarela) -> dict:
     Las pasarelas repiten los avisos: si el pago ya no está pendiente, no cambia
     nada y lo devuelve como está.
     """
+    registro.anotar(pago_id=aviso.pago_id)
     # Se bloquea el pago hasta terminar, por si llegan dos avisos a la vez.
     pago = sesion.get(Pago, aviso.pago_id, with_for_update=True)
     if pago is None:
@@ -285,6 +289,7 @@ def _guardar_nuevo(
         sesion.flush()
     except IntegrityError:
         raise error_si_ya_hay() from None
+    registro.anotar(pago_id=pago.id)
 
 
 def _pedir_a_la_pasarela(pago: Pago, medio: MedioPago | None) -> None:

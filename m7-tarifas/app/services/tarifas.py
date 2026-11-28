@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import cache
 from app.core.errores import ErrorDeDominio, NoEncontrado
 from app.core.paginacion import Paginacion, paginar
 from app.models.tarifas import ReglaTarifa, TarifaFinal
@@ -30,7 +31,10 @@ def al_centavo(importe: Decimal) -> Decimal:
 
 
 def calcular_desglose(
-    regla: ReglaTarifa, distancia_km: Decimal, duracion_min: Decimal, multiplicador: Decimal
+    regla: ReglaTarifa | cache.ReglaGuardada,
+    distancia_km: Decimal,
+    duracion_min: Decimal,
+    multiplicador: Decimal,
 ) -> Desglose:
     """Calcula el precio de un viaje con la fórmula del contrato:
 
@@ -78,8 +82,14 @@ def regla_activa(sesion: Session, tipo_vehiculo: str) -> ReglaTarifa:
 
 
 def estimar(sesion: Session, datos: EstimacionNueva) -> Estimacion:
-    """El precio de un viaje antes de confirmarlo. No se guarda nada."""
-    regla = regla_activa(sesion, datos.tipo_vehiculo)
+    """El precio de un viaje antes de confirmarlo. No se guarda nada.
+
+    Es lo que más se pide: la regla activa se busca primero en Redis (RNF-11).
+    """
+    regla = cache.leer_regla(datos.tipo_vehiculo)
+    if regla is None:
+        regla = regla_activa(sesion, datos.tipo_vehiculo)
+        cache.guardar_regla(datos.tipo_vehiculo, regla)
     desglose = calcular_desglose(
         regla, datos.distancia_km, datos.duracion_estimada_min, datos.multiplicador_demanda
     )
@@ -145,6 +155,8 @@ def crear_regla(sesion: Session, datos: ReglaTarifaNueva) -> ReglaTarifa:
     regla = ReglaTarifa(**datos.model_dump())
     sesion.add(regla)
     sesion.commit()
+    # Recién guardada la regla nueva, se borra la vieja de la caché.
+    cache.olvidar_regla(regla.tipo_vehiculo)
     return regla
 
 
@@ -160,6 +172,7 @@ def actualizar_regla(
     for campo, valor in nuevos.items():
         setattr(regla, campo, valor)
     sesion.commit()
+    cache.olvidar_regla(regla.tipo_vehiculo)
     return regla
 
 
