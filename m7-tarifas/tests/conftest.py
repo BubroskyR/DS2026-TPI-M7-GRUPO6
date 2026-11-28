@@ -15,6 +15,8 @@ os.environ["DATABASE_URL"] = os.environ.get(
 os.environ["AUTH_DISABLED"] = "true"
 # El secreto con el que la pasarela simulada avisa el resultado de un cobro.
 os.environ["PASARELA_WEBHOOK_SECRET"] = "secreto-de-prueba"
+# La pantalla del cliente, que llama a M7 desde el navegador (test_cors.py).
+os.environ["CORS_ORIGENES"] = "http://localhost:3000"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
