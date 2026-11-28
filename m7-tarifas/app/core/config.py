@@ -19,7 +19,9 @@ class Settings(BaseSettings):
 
     # Keycloak (M1): quién emite los tokens y de dónde se bajan sus claves.
     keycloak_issuer_uri: str = "http://localhost:8080/realms/ds-2026-realm"
-    keycloak_jwks_uri: str = "http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/certs"
+    keycloak_jwks_uri: str = (
+        "http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/certs"
+    )
     # Solo para desarrollar: saltea la validación del token.
     auth_disabled: bool = False
 
@@ -28,6 +30,19 @@ class Settings(BaseSettings):
 
     # Porcentaje de comisión de la plataforma en las liquidaciones (RF-7.8).
     comision_plataforma: Decimal = Decimal("0.20")
+
+    # Redis (RNF-11), para guardar la regla activa de cada tipo de vehículo.
+    # Sin URL, M7 funciona sin caché.
+    redis_url: str | None = None
+    # Cuántos segundos dura guardada la regla activa.
+    cache_regla_segundos: int = 60
+
+    # RabbitMQ (RNF-10): de dónde escucha M7 los eventos de M6. Sin URL, el
+    # consumidor no arranca; la API funciona igual.
+    rabbitmq_url: str | None = None
+    # Los nombres que propone el contrato de M6 hasta que el catálogo común diga otra cosa.
+    eventos_m6_exchange: str = "m6.events"
+    eventos_m6_cola: str = "m7.trips"
 
 
 settings = Settings()

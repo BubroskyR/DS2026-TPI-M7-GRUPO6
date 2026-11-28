@@ -118,7 +118,9 @@ async def _error_de_dominio(request: Request, exc: ErrorDeDominio) -> JSONRespon
 async def _base_no_disponible(request: Request, exc: OperationalError) -> JSONResponse:
     # La base se cayó o no contesta en medio de una solicitud: 503 genérico,
     # igual que /health, para que quien llama reintente más tarde.
-    log.error("La base de datos no responde: %s", exc)
+    # Solo el error del driver: el de SQLAlchemy incluye la consulta y sus datos (RNF-19).
+    primera_linea = (str(exc.orig or exc).splitlines() or [type(exc).__name__])[0]
+    log.error("La base de datos no responde: %s", primera_linea)
     return await _error_http(request, ServicioNoDisponible())
 
 

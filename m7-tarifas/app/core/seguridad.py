@@ -116,9 +116,12 @@ def usuario_del_token(credenciales: HTTPAuthorizationCredentials | None) -> Usua
         raise NoAutenticado("El token no es válido.") from None
 
     # Keycloak manda los permisos separados por espacios ("openid pagos:read")
-    # y los roles del realm en realm_access.roles.
+    # y los roles del realm en realm_access.roles. El realm de la cátedra
+    # también los copia en "roles" (por ejemplo ["tarifas-be"]).
     acceso = datos.get("realm_access")
-    roles = acceso.get("roles", []) if isinstance(acceso, dict) else []
+    roles = list(acceso.get("roles", [])) if isinstance(acceso, dict) else []
+    if isinstance(datos.get("roles"), list):
+        roles += datos["roles"]
     return Usuario(
         sub=str(datos.get("sub") or datos.get("azp") or ""),
         permisos=frozenset(str(datos.get("scope", "")).split()),

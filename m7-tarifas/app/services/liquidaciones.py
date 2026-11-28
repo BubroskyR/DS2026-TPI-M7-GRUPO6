@@ -8,6 +8,7 @@ from decimal import Decimal
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.core import registro
 from app.core.config import settings
 from app.core.db import ahora
 from app.core.errores import ErrorDeDominio, NoEncontrado
@@ -81,6 +82,7 @@ def generar(sesion: Session, datos: LiquidacionNueva) -> Liquidacion:
     sesion.add(liquidacion)
     # Primero se guarda la liquidación y después se anota en cada pago.
     sesion.flush()
+    registro.anotar(liquidacion_id=liquidacion.id)
     for pago in a_liquidar:
         pago.liquidacion_id = liquidacion.id
     sesion.commit()
