@@ -118,5 +118,34 @@ services:
     volumes:
       - ./contratos/keycloak/realm-config:/opt/keycloak/data/import:ro
 
+  k6:
+    # Prueba de estrés del recorrido crítico (RNF-16), en 4 niveles. No corre
+    # con `docker compose up`: solo con el perfil "carga", por ejemplo
+    # docker compose --profile carga run --rm -e VUS=50 -e NIVEL=A k6
+    image: grafana/k6:0.54.0
+    profiles: ["carga"]
+    volumes:
+      - ./rendimiento:/scripts
+    environment:
+      BASE_URL: http://m7-api:8000
+      # Métricas de k6 por OpenTelemetry (opcional): mismas variables que la
+      # API, para mandarlas a Grafana Cloud. Sin completar el .env, quedan
+      # vacías y k6 corre igual, sin exportar nada.
+      K6_OTEL_EXPORTER_PROTOCOL: ${K6_OTEL_EXPORTER_PROTOCOL:-http/protobuf}
+      K6_OTEL_HTTP_EXPORTER_ENDPOINT: ${K6_OTEL_HTTP_EXPORTER_ENDPOINT:-}
+      K6_OTEL_HTTP_EXPORTER_URL_PATH: /otlp/v1/metrics
+      K6_OTEL_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      K6_OTEL_SERVICE_NAME: k6-grupo06
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        if [ -n "$$K6_OTEL_HTTP_EXPORTER_ENDPOINT" ]; then
+          k6 run -o opentelemetry /scripts/recorrido-critico.js
+        else
+          k6 run /scripts/recorrido-critico.js
+        fi
+    depends_on:
+      - m7-api
+
 volumes:
   m7-db-datos:
