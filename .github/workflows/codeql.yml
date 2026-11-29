@@ -1,0 +1,40 @@
+# Análisis estático de seguridad con CodeQL (RNF-17): en cada PR, en cada
+# cambio en main y una vez por semana, busca vulnerabilidades y problemas de
+# calidad en el código Python y en los propios workflows de GitHub Actions.
+name: CodeQL (SAST)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Todos los lunes a las 06:00 UTC.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  analizar:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Inicializar CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-and-quality
+
+      - name: Analizar
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
