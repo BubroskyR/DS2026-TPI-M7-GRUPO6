@@ -86,7 +86,9 @@ def pedir(metodo: str, url: str, *, json_=None, formulario=None, encabezados=Non
         try:
             problema = json.loads(cuerpo)
             cuerpo = f"{problema.get('title', '')}. {problema.get('detail', '')}".strip(". ")
-        except ValueError:
+        except (ValueError, AttributeError):
+            # No es un error de M7 en problem+json (por ejemplo, una página de
+            # error de Keycloak): se muestra la respuesta tal como vino.
             pass
         sys.exit(f"{metodo} {url} respondió {error.code}: {cuerpo}")
     except urllib.error.URLError as error:
