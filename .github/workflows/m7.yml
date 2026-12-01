@@ -1,5 +1,6 @@
 # Integración continua de M7 (RNF-17): en cada PR y en cada subida a main,
-# GitHub corre las pruebas (RNF-07) y construye la imagen de la API (RNF-04).
+# GitHub corre las pruebas (RNF-07), el análisis estático con Bandit, las
+# pruebas E2E del recorrido crítico y construye la imagen de la API (RNF-04).
 # En main, además, publica la imagen en GitHub Container Registry. También
 # prueba y construye la pantalla del cliente (RNF-15).
 name: M7
@@ -71,6 +72,58 @@ jobs:
           # guest/guest es el usuario de fábrica de la imagen de RabbitMQ (solo para pruebas).
           PRUEBAS_RABBITMQ_URL: amqp://guest:guest@localhost:5672/%2F
         run: python -m pytest -q -W error
+      - name: Análisis estático de seguridad (SAST)
+        run: |
+          pip install bandit==1.9.4
+          # B104 (bind a 0.0.0.0) es correcto en un contenedor: el --host 0.0.0.0
+          # está en el Dockerfile, no en app/. Se omite igual por si aparece.
+          bandit -r app -ll --skip B104
+
+  e2e:
+    name: Pruebas E2E del recorrido crítico
+    needs: pruebas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generar el .env descartable para CI
+        run: |
+          cat > .env <<'EOF'
+          POSTGRES_PASSWORD=ci-descartable
+          PASARELA_WEBHOOK_SECRET=ci-descartable
+          RABBITMQ_PASSWORD=ci-descartable
+          KEYCLOAK_ADMIN_PASSWORD=ci-descartable
+          CLAVE_USUARIOS_PRUEBA=ci-descartable
+          AUTH_DISABLED=true
+          EOF
+      - name: Levantar la API (m7-db, m7-redis, m7-api)
+        run: docker compose up -d --build m7-db m7-redis m7-api
+      - name: Esperar a que la API responda
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8000/health && exit 0
+            sleep 2
+          done
+          echo "La API no respondió a tiempo" >&2
+          exit 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: m7-tarifas/requirements.txt
+      - name: Pruebas E2E
+        working-directory: m7-tarifas
+        env:
+          E2E_BASE_URL: http://localhost:8000
+        run: |
+          pip install -r requirements.txt
+          python -m pytest -v tests_e2e
+      - name: Logs de los contenedores (si falló algo)
+        if: failure()
+        run: docker compose logs
+      - name: Apagar el entorno E2E
+        if: always()
+        run: docker compose down -v
 
   pantalla:
     name: Pruebas e imagen de la pantalla del cliente
@@ -99,7 +152,7 @@ jobs:
 
   imagen:
     name: Imagen de la API
-    needs: pruebas
+    needs: [pruebas, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

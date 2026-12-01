@@ -1,6 +1,6 @@
 # M7: Tarifas, Pagos y Liquidaciones (Grupo 6)
 
-Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI 2026 de Desarrollo de Software (UTN FRRe). Cumple el contrato que compartimos con el Grupo 11, que está en el submódulo `contratos`, en `contratos/contratos/m7_tarifas/openapi.yml`. Por ahora el submódulo apunta a la versión 1.1.0 del contrato, la del PR #19 de la cátedra (medios de pago del cliente), que todavía no se aceptó; cuando se acepte, vuelve a apuntar al contrato oficial.
+Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI 2026 de Desarrollo de Software (UTN FRRe). Cumple el contrato que compartimos con el Grupo 11, que está en el submódulo `contratos`, en `contratos/contratos/m7_tarifas/openapi.yml`. El submódulo apunta al contrato oficial de la cátedra, versión 1.1.0 (con los medios de pago del cliente).
 
 **Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token del Keycloak de la cátedra y su permiso. Además, M7 cobra los viajes que M6 publica por RabbitMQ, guarda en Redis la regla de tarifa activa, escribe sus logs en JSON, tiene una [pantalla para el cliente y el conductor](m7-pantalla/README.md) y GitHub corre sus pruebas en cada cambio. Falta que el realm de la cátedra tenga los permisos de M7, y avisarle a M8 de los pagos y reembolsos.
 
@@ -15,6 +15,12 @@ Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI
 - Rivero, Tiago
 - Sujoluzky, Alan
 - Svriz, José Emanuel
+
+## ⚙️ DevOps
+
+El trabajo de DevOps sobre este módulo está documentado en la siguiente bitácora:
+
+📒 **[Bitácora TPI DevOps](https://docs.google.com/document/d/14XJ-0KGC0pLvHALp6r6SGuVEUnhSInEj8MNiF35w47o/edit?usp=sharing)**
 
 ## Qué hace M7
 
@@ -268,11 +274,13 @@ En cada PR y en cada cambio en `main`, GitHub Actions ([.github/workflows/m7.yml
 
 1. corre las pruebas con SQLite;
 2. las vuelve a correr con PostgreSQL, Redis y RabbitMQ de verdad (RNF-07);
-3. construye la imagen de la API;
-4. en `main`, la publica en GitHub Container Registry, con la versión y el commit (RNF-04);
-5. corre las pruebas de la pantalla del cliente, la construye y construye su imagen.
+3. corre el análisis estático de seguridad con Bandit;
+4. corre las pruebas E2E del recorrido crítico contra la API real en contenedores;
+5. construye la imagen de la API;
+6. en `main`, la publica en GitHub Container Registry, con la versión y el commit (RNF-04);
+7. corre las pruebas de la pantalla del cliente, la construye y construye su imagen.
 
-El resultado se ve en la pestaña **Actions** del repo y en cada PR.
+Aparte, [CodeQL](.github/workflows/codeql.yml) analiza el código y los workflows en cada PR, en cada cambio en `main` y una vez por semana. El resultado de todo se ve en la pestaña **Actions** del repo y en cada PR. Más detalle en la sección [DevOps](#devops).
 
 ## Rendimiento
 
@@ -322,6 +330,30 @@ docs/arquitectura.md  diagramas de contexto, de capas y del recorrido de un viaj
 docs/catalogo-eventos.md  los eventos que M7 recibe y manda
 docs/decisiones/      registro de decisiones
 ```
+
+## DevOps
+
+En cada PR y en cada cambio en `main`, GitHub Actions corre, en orden: las pruebas unitarias con SQLite, las pruebas de integración con PostgreSQL/Redis/RabbitMQ, el análisis estático de seguridad con [Bandit](https://bandit.readthedocs.io/) (`bandit -r app -ll`), las pruebas E2E del recorrido crítico contra la API real en contenedores ([m7-tarifas/tests_e2e/](m7-tarifas/tests_e2e/)) y, si todo pasó, la construcción y publicación de la imagen en GitHub Container Registry ([.github/workflows/m7.yml](.github/workflows/m7.yml)). En paralelo, corre las pruebas de la [pantalla del cliente](#pantalla-del-cliente) y construye su imagen. Además, [CodeQL](.github/workflows/codeql.yml) analiza el código Python y los propios workflows en cada PR, en cada cambio en `main` y una vez por semana.
+
+### Observabilidad (OpenTelemetry → Grafana Cloud)
+
+La API y el consumidor de eventos corren con `opentelemetry-instrument`, que manda métricas, trazas y logs por OTLP. Sin configurar nada, `OTEL_SDK_DISABLED` queda en `true` (de fábrica): no se exporta nada y no hay errores en los logs. Para activarlo:
+
+1. En el `.env`, poner `OTEL_SDK_DISABLED=false` y completar `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL` y `OTEL_EXPORTER_OTLP_HEADERS` con los datos de Grafana Cloud > Connections > OpenTelemetry (OTLP) (ver los comentarios de ejemplo en [.env.example](.env.example)).
+2. `docker compose up --build -d m7-api m7-consumidor` para que tomen las variables nuevas.
+
+### Prueba de estrés con k6
+
+[rendimiento/recorrido-critico.js](rendimiento/recorrido-critico.js) corre en 4 niveles de carga, con una rampa de 30 s, 1 min estable y 15 s de bajada:
+
+```bash
+docker compose --profile carga run --rm -e VUS=50   -e NIVEL=A k6   # A: base
+docker compose --profile carga run --rm -e VUS=100  -e NIVEL=B k6   # B: intermedio
+docker compose --profile carga run --rm -e VUS=500  -e NIVEL=C k6   # C: alto
+docker compose --profile carga run --rm -e VUS=1000 -e NIVEL=D k6   # D: extremo
+```
+
+Cada corrida guarda su resumen en `rendimiento/resultados/<nivel>.json` (no se versiona). Si el `.env` tiene las variables de Grafana Cloud completas, k6 también manda sus métricas por OpenTelemetry (`K6_OTEL_*`); sin ellas, corre igual pero sin ese export. k6 no corre en el CI: es manual, contra un entorno levantado a mano.
 
 ## Decisiones
 

@@ -5,6 +5,19 @@
 x-base-de-m7: &base-de-m7
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-m7}:${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en el .env}@m7-db:5432/${POSTGRES_DB:-m7}
 
+# Métricas, trazas y logs por OpenTelemetry. Sin completar nada en el .env,
+# OTEL_SDK_DISABLED queda en true: no se exporta nada y no hay errores en los
+# logs. Para mandarlo a Grafana Cloud, ver las variables comentadas en .env.example.
+x-otel-de-m7: &otel-de-m7
+  OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
+  OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: otlp
+  OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
+
 services:
   m7-api:
     build: ./m7-tarifas
@@ -12,7 +25,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      <<: *base-de-m7
+      <<: [*base-de-m7, *otel-de-m7]
       # Los tokens se piden desde la computadora (localhost), pero la API baja
       # las claves de Keycloak por la red interna de Docker (keycloak:8080).
       KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/ds-2026-realm
@@ -24,6 +37,7 @@ services:
       REDIS_URL: redis://m7-redis:6379/0
       # La pantalla del cliente llama a la API desde el navegador (CORS).
       CORS_ORIGENES: ${CORS_ORIGENES:-http://localhost:3000}
+      OTEL_SERVICE_NAME: m7-grupo06
     depends_on:
       m7-db:
         condition: service_healthy
@@ -35,10 +49,11 @@ services:
     # El mismo código que la API: escucha los eventos de M6 en RabbitMQ (RNF-10).
     build: ./m7-tarifas
     image: m7-tarifas:0.4.0
-    command: ["python", "-m", "app.eventos.consumidor"]
+    command: ["opentelemetry-instrument", "python", "-m", "app.eventos.consumidor"]
     environment:
-      <<: *base-de-m7
+      <<: [*base-de-m7, *otel-de-m7]
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-m7}:${RABBITMQ_PASSWORD:?Falta RABBITMQ_PASSWORD en el .env}@m7-rabbitmq:5672/%2F
+      OTEL_SERVICE_NAME: m7-grupo06-consumidor
     depends_on:
       m7-db:
         condition: service_healthy
@@ -133,6 +148,35 @@ services:
       m7-api:
         condition: service_started
     restart: unless-stopped
+
+  k6:
+    # Prueba de estrés del recorrido crítico (RNF-16), en 4 niveles. No corre
+    # con `docker compose up`: solo con el perfil "carga", por ejemplo
+    # docker compose --profile carga run --rm -e VUS=50 -e NIVEL=A k6
+    image: grafana/k6:0.54.0
+    profiles: ["carga"]
+    volumes:
+      - ./rendimiento:/scripts
+    environment:
+      BASE_URL: http://m7-api:8000
+      # Métricas de k6 por OpenTelemetry (opcional): mismas variables que la
+      # API, para mandarlas a Grafana Cloud. Sin completar el .env, quedan
+      # vacías y k6 corre igual, sin exportar nada.
+      K6_OTEL_EXPORTER_PROTOCOL: ${K6_OTEL_EXPORTER_PROTOCOL:-http/protobuf}
+      K6_OTEL_HTTP_EXPORTER_ENDPOINT: ${K6_OTEL_HTTP_EXPORTER_ENDPOINT:-}
+      K6_OTEL_HTTP_EXPORTER_URL_PATH: /otlp/v1/metrics
+      K6_OTEL_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      K6_OTEL_SERVICE_NAME: k6-grupo06
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        if [ -n "$$K6_OTEL_HTTP_EXPORTER_ENDPOINT" ]; then
+          k6 run -o opentelemetry /scripts/recorrido-critico.js
+        else
+          k6 run /scripts/recorrido-critico.js
+        fi
+    depends_on:
+      - m7-api
 
 volumes:
   m7-db-datos:

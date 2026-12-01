@@ -20,14 +20,13 @@ Las metas están en `thresholds` de [recorrido-critico.js](recorrido-critico.js)
 
 ## Cómo medir
 
-Con M7 levantado (`docker compose up --build -d`) y [k6](https://k6.io), que corre en Docker:
+Con M7 levantado (`docker compose up --build -d`), se corre con el servicio `k6` del `docker-compose.yml` (perfil `carga`), en alguno de los 4 niveles (A=50, B=100, C=500, D=1000 VUs):
 
 ```bash
-docker run --rm -i --network host -e M7_URL=http://localhost:8000 -e TOKEN=<token> \
-  grafana/k6:0.54.0 run - < rendimiento/recorrido-critico.js
+docker compose --profile carga run --rm -e VUS=50 -e NIVEL=A k6
 ```
 
-El token tiene que tener los permisos `tarifas:write` y `pagos:write`. Con `AUTH_DISABLED=true` en el `.env`, se saca `-e TOKEN=<token>`. En Windows y en Mac, `--network host` no llega a la computadora: se usa `-e M7_URL=http://host.docker.internal:8000`.
+El resultado completo (métricas, percentiles) queda en `rendimiento/resultados/A.json`. Sin token (`AUTH_DISABLED=true` en el `.env`, el caso de fábrica) no hace falta nada más; con autenticación activa, se agrega `-e TOKEN=<token>` con los permisos `tarifas:write` y `pagos:write`. Más detalle de los 4 niveles y cómo activar las métricas de k6 en Grafana Cloud: sección "DevOps" del [README](../README.md).
 
 ## Resultado del 28/11/2026
 
