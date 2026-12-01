@@ -175,6 +175,19 @@ Cada evento se procesa una sola vez, aunque llegue repetido (RNF-09). Si M6 ya r
 
 Lo escucha `m7-consumidor`, un servicio aparte con el mismo código que la API. La consola de RabbitMQ está en http://localhost:15672 (usuario y clave del `.env`): ahí se puede publicar un evento a mano en `m6.events` para probar.
 
+## Reglas de tarifa iniciales
+
+M7 arranca sin reglas de tarifa: las crea un operador con `POST /api/v1/tarifas/reglas` (permiso `tarifas:write`). Mientras no haya una regla activa para el tipo de vehículo, la estimación y la tarifa final responden 422 (`/errores/sin-regla-activa`).
+
+Para probar la integración sin crear la regla a mano, poner `CARGAR_REGLAS_INICIALES=true` en el `.env` y volver a levantar M7 (`docker compose up -d`). Al arrancar crea una regla activa para cada tipo de vehículo que no tenga una. Si ya hay una, no la toca:
+
+| Tipo | Tarifa base | Por km | Por minuto | Mínima | Cargo por cancelación |
+| --- | --- | --- | --- | --- | --- |
+| `auto` | 500 | 150 | 20 | 1000 | 800 |
+| `moto` | 300 | 90 | 12 | 600 | 500 |
+
+Los valores están en `m7-tarifas/app/services/reglas_iniciales.py`.
+
 ## Caché de la regla activa
 
 La estimación busca la regla de tarifa activa primero en Redis (RNF-11). La guarda 60 segundos y la borra apenas un operador crea o cambia una regla. La tarifa final y los cargos siempre leen la base. Si Redis no responde, M7 usa la base (RNF-13). El detalle está en la [decisión 0003](docs/decisiones/0003-redis-regla-activa.md).
@@ -301,6 +314,7 @@ La meta del recorrido crítico de M7 (RNF-16), cómo medirla con k6 y el último
 | `AUTH_DISABLED` | `true` saltea la validación del token; solo para desarrollar o integrarse mientras el realm no tenga los permisos de M7 |
 | `PASARELA_WEBHOOK_SECRET` | Clave que manda la pasarela simulada en `X-Webhook-Secret` |
 | `COMISION_PLATAFORMA` | Comisión de las liquidaciones (`0.20` es 20%) |
+| `CARGAR_REGLAS_INICIALES` | `true` crea al arrancar una regla de tarifa activa para auto y otra para moto, si no hay una. Para los grupos que prueban su integración. De fábrica `false`: M7 arranca sin reglas ([más abajo](#reglas-de-tarifa-iniciales)) |
 | `KEYCLOAK_ISSUER_URI`, `KEYCLOAK_JWKS_URI` | Quién emite los tokens y de dónde se bajan sus claves públicas. Ya vienen en `docker-compose.yml` |
 | `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Usuario y clave de RabbitMQ |
 | `REDIS_URL`, `RABBITMQ_URL` | Conexión a Redis y a RabbitMQ. Ya vienen en `docker-compose.yml`. Sin `REDIS_URL`, M7 funciona sin caché |

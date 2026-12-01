@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # Porcentaje de comisión de la plataforma en las liquidaciones (RF-7.8).
     comision_plataforma: Decimal = Decimal("0.20")
 
+    # true: al arrancar, crea una regla de tarifa activa para auto y para moto si
+    # no hay ninguna (app/services/reglas_iniciales.py). Para los grupos que
+    # prueban su integración con M7. Apagado, M7 arranca sin reglas.
+    cargar_reglas_iniciales: bool = False
+
     # Redis (RNF-11), para guardar la regla activa de cada tipo de vehículo.
     # Sin URL, M7 funciona sin caché.
     redis_url: str | None = None
