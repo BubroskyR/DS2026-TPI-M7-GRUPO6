@@ -14,6 +14,7 @@ from app.core.cuerpo import ControlDeCuerpoMiddleware
 from app.core.errores import registrar_manejadores
 from app.core.request_id import RequestIdMiddleware, anotar_ids_de_la_ruta
 from app.routers import cancelaciones, liquidaciones, medios_pago, pagos, reembolsos, salud, tarifas
+from app.services import reglas_iniciales
 
 # Los logs salen en JSON, con el X-Request-Id de cada solicitud (RNF-14).
 registro.configurar()
@@ -26,8 +27,12 @@ async def ciclo_de_vida(app: FastAPI):
     # responde, la API arranca igual y /health avisa con 503.
     try:
         db.crear_tablas()
+        # Solo si CARGAR_REGLAS_INICIALES=true: una regla para auto y otra para moto.
+        if settings.cargar_reglas_iniciales:
+            with db.SesionLocal() as sesion:
+                reglas_iniciales.cargar(sesion)
     except SQLAlchemyError:
-        log.exception("No se pudieron crear las tablas al arrancar")
+        log.exception("No se pudieron crear las tablas o las reglas iniciales al arrancar")
     yield
 
 
