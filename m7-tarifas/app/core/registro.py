@@ -15,6 +15,8 @@ import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 
+from opentelemetry import trace
+
 # Los ids de negocio que llevan los logs (RNF-14: solicitud, viaje o reserva).
 IDS_DE_NEGOCIO = ("viaje_id", "reserva_id", "pago_id", "liquidacion_id")
 # Datos de una línea que se agregan con `extra=`, por ejemplo en la línea de cada solicitud.
@@ -56,6 +58,12 @@ class FormatoJson(logging.Formatter):
         request_id = getattr(record, "request_id", None)
         if request_id:
             linea["request_id"] = request_id
+        # Con una traza activa (Grafana Cloud, RNF-14), el log se puede
+        # correlacionar con ella. Sin OpenTelemetry configurado, el span
+        # actual es un no-op con contexto inválido y no agrega nada.
+        contexto = trace.get_current_span().get_span_context()
+        if contexto.is_valid:
+            linea["trace_id"] = format(contexto.trace_id, "032x")
         linea.update(getattr(record, "ids_de_negocio", None) or {})
         for nombre in DATOS_EXTRA:
             if hasattr(record, nombre):

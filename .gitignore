@@ -8,6 +8,10 @@ venv/
 # Configuración local con claves (RNF-06)
 .env
 
+# Resultados de la prueba de estrés con k6 (RNF-16): no se versionan
+rendimiento/resultados/*.json
+!rendimiento/resultados/.gitkeep
+
 # Editores y sistema
 .vscode/
 .idea/
