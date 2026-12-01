@@ -310,6 +310,8 @@ def test_listar_liquidaciones_con_filtros(cliente, fechar):
     anuladas = cliente.get(LIQUIDACIONES, params={"estado": "anulada"}).json()
 
     assert todas["total_elementos"] == 2
+    # De la más nueva a la más vieja.
+    assert [liq["id"] for liq in todas["items"]] == [del_otro["id"], del_conductor["id"]]
     assert [liq["id"] for liq in filtradas["items"]] == [del_conductor["id"]]
     assert [liq["id"] for liq in anuladas["items"]] == [del_otro["id"]]
 

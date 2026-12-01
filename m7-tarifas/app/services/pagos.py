@@ -190,9 +190,11 @@ def listar(
     beneficiario_id: uuid.UUID | None = None,
     estado: str | None = None,
 ) -> dict:
-    """Un cliente solo ve sus pagos; si pide los de otro, 403."""
+    """Un cliente solo ve sus pagos; si pide los de otro, 403. Del más nuevo al más
+    viejo, como los medios de pago: así la pantalla del cliente muestra primero lo
+    último (RNF-15)."""
     cliente_id = solo_lo_suyo(usuario, cliente_id)
-    consulta = select(Pago).order_by(Pago.creado_en, Pago.id)
+    consulta = select(Pago).order_by(Pago.creado_en.desc(), Pago.id.desc())
     if viaje_id is not None:
         consulta = consulta.where(Pago.viaje_id == viaje_id)
     if cliente_id is not None:

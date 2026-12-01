@@ -96,9 +96,10 @@ def listar(
     beneficiario_id: uuid.UUID | None,
     estado: str | None,
 ) -> dict:
-    """Un conductor solo ve sus liquidaciones; si pide las de otro, 403."""
+    """Un conductor solo ve sus liquidaciones; si pide las de otro, 403. De la más
+    nueva a la más vieja, como los pagos."""
     beneficiario_id = solo_lo_suyo(usuario, beneficiario_id)
-    consulta = select(Liquidacion).order_by(Liquidacion.creada_en, Liquidacion.id)
+    consulta = select(Liquidacion).order_by(Liquidacion.creada_en.desc(), Liquidacion.id.desc())
     if beneficiario_id is not None:
         consulta = consulta.where(Liquidacion.beneficiario_id == beneficiario_id)
     if estado is not None:

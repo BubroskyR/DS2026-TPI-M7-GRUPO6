@@ -2,7 +2,7 @@
 
 Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI 2026 de Desarrollo de Software (UTN FRRe). Cumple el contrato que compartimos con el Grupo 11, que está en el submódulo `contratos`, en `contratos/contratos/m7_tarifas/openapi.yml`. El submódulo apunta al contrato oficial de la cátedra, versión 1.1.0 (con los medios de pago del cliente).
 
-**Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token del Keycloak de la cátedra y su permiso. Además, M7 cobra los viajes que M6 publica por RabbitMQ, guarda en Redis la regla de tarifa activa, escribe sus logs en JSON y GitHub corre sus pruebas en cada cambio. Falta que el realm de la cátedra tenga los permisos de M7, y avisarle a M8 de los pagos y reembolsos.
+**Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token del Keycloak de la cátedra y su permiso. Además, M7 cobra los viajes que M6 publica por RabbitMQ, guarda en Redis la regla de tarifa activa, escribe sus logs en JSON, tiene una [pantalla para el cliente y el conductor](m7-pantalla/README.md) y GitHub corre sus pruebas en cada cambio. Falta que el realm de la cátedra tenga los permisos de M7, y avisarle a M8 de los pagos y reembolsos.
 
 ## Integrantes
 
@@ -49,8 +49,8 @@ Según la consigna, M7 se encarga de la estimación, el cobro, la cancelación, 
 | M8 Notificaciones | Va a recibir de M7 los pagos aprobados y los reembolsos. Falta acordar con M8 de dónde sale el contacto del cliente |
 | Pasarela de pago (simulada) | M7 le pide los cobros con tarjeta o billetera virtual, y ella avisa si los aprobó o los rechazó |
 | Operadores | Configuran las reglas de tarifa, hacen reembolsos y generan las liquidaciones |
-| Clientes | Registran sus medios de pago y consultan sus pagos |
-| Conductores | Consultan sus liquidaciones y su saldo |
+| Clientes | Registran sus medios de pago y consultan sus pagos, en la [pantalla del cliente](#pantalla-del-cliente) |
+| Conductores | Consultan sus liquidaciones y su saldo, en la misma pantalla |
 
 ## Tecnologías
 
@@ -68,6 +68,8 @@ Según la consigna, M7 se encarga de la estimación, el cobro, la cancelación, 
 | GitHub Actions | Correr las pruebas y construir la imagen en cada cambio |
 | k6 | Medir el rendimiento del recorrido crítico |
 | OpenAPI 3.1 | El contrato de la API |
+| React 19, keycloak-js y axios | La pantalla del cliente, como el ejemplo de la cátedra ([decisión 0004](docs/decisiones/0004-pantalla-del-cliente.md)) |
+| nginx | Servir la pantalla construida |
 
 ## Arquitectura
 
@@ -177,6 +179,12 @@ Lo escucha `m7-consumidor`, un servicio aparte con el mismo código que la API. 
 
 La estimación busca la regla de tarifa activa primero en Redis (RNF-11). La guarda 60 segundos y la borra apenas un operador crea o cambia una regla. La tarifa final y los cargos siempre leen la base. Si Redis no responde, M7 usa la base (RNF-13). El detalle está en la [decisión 0003](docs/decisiones/0003-redis-regla-activa.md).
 
+## Pantalla del cliente
+
+En http://localhost:3000, el cliente agrega sus medios de pago y ve sus pagos, y el conductor ve su saldo y sus liquidaciones (RNF-15). Muestra los estados de espera, confirmación, rechazo, cancelación, error y recuperación. Para entrar: `cliente-prueba` o `conductor-prueba`, con la clave `CLAVE_USUARIOS_PRUEBA` del `.env`. Cómo está hecha, cómo cambiarla y un recorrido para la demo: [m7-pantalla/README.md](m7-pantalla/README.md).
+
+Para que el navegador pueda llamarla, la API acepta las páginas de `CORS_ORIGENES`. Las listas de pagos y de liquidaciones van de la más nueva a la más vieja.
+
 ## Logs
 
 Cada línea del log es un objeto JSON (RNF-14) con la fecha, el nivel, el mensaje y el `request_id` de la solicitud (el `X-Request-Id`). Si se conocen, también lleva el `viaje_id`, la `reserva_id`, el `pago_id` o la `liquidacion_id`. Cada solicitud deja una línea con su método, su ruta, su estado y cuánto tardó:
@@ -204,7 +212,7 @@ Hace falta Docker Desktop.
    cp .env.example .env
    ```
 
-3. Levantar M7: la API, el consumidor de eventos, la base de datos, Redis, RabbitMQ y Keycloak:
+3. Levantar M7: la API, el consumidor de eventos, la base de datos, Redis, RabbitMQ, Keycloak y la pantalla del cliente:
 
    ```bash
    docker compose up --build -d
@@ -214,6 +222,7 @@ Hace falta Docker Desktop.
 4. Probar:
    - http://localhost:8000/health responde `{"status": "ok"}`;
    - http://localhost:8000/docs muestra la API para probarla;
+   - http://localhost:3000 es la [pantalla del cliente](#pantalla-del-cliente) (usuario `cliente-prueba` o `conductor-prueba` y la clave `CLAVE_USUARIOS_PRUEBA` del `.env`);
    - http://localhost:8080 es la consola de Keycloak (usuario `admin` y la clave del `.env`);
    - http://localhost:15672 es la consola de RabbitMQ (usuario y clave del `.env`).
 
@@ -268,7 +277,8 @@ En cada PR y en cada cambio en `main`, GitHub Actions ([.github/workflows/m7.yml
 3. corre el análisis estático de seguridad con Bandit;
 4. corre las pruebas E2E del recorrido crítico contra la API real en contenedores;
 5. construye la imagen de la API;
-6. en `main`, la publica en GitHub Container Registry, con la versión y el commit (RNF-04).
+6. en `main`, la publica en GitHub Container Registry, con la versión y el commit (RNF-04);
+7. corre las pruebas de la pantalla del cliente, la construye y construye su imagen.
 
 Aparte, [CodeQL](.github/workflows/codeql.yml) analiza el código y los workflows en cada PR, en cada cambio en `main` y una vez por semana. El resultado de todo se ve en la pestaña **Actions** del repo y en cada PR. Más detalle en la sección [DevOps](#devops).
 
@@ -286,6 +296,8 @@ La meta del recorrido crítico de M7 (RNF-16), cómo medirla con k6 y el último
 | --- | --- |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Base de datos de M7 |
 | `KEYCLOAK_ADMIN_PASSWORD` | Clave del usuario `admin` de Keycloak en local |
+| `CLAVE_USUARIOS_PRUEBA` | Clave de `cliente-prueba` y `conductor-prueba`, para entrar a la pantalla en local |
+| `CORS_ORIGENES` | Las páginas que pueden llamar a la API desde el navegador, separadas por comas. `docker-compose.yml` pone la pantalla, http://localhost:3000 |
 | `AUTH_DISABLED` | `true` saltea la validación del token; solo para desarrollar o integrarse mientras el realm no tenga los permisos de M7 |
 | `PASARELA_WEBHOOK_SECRET` | Clave que manda la pasarela simulada en `X-Webhook-Secret` |
 | `COMISION_PLATAFORMA` | Comisión de las liquidaciones (`0.20` es 20%) |
@@ -310,6 +322,8 @@ m7-tarifas/           el servicio
   app/services/       las reglas de negocio
   app/eventos/        el consumidor de los eventos de M6
   tests/              pruebas
+m7-pantalla/          la pantalla del cliente (React), su imagen, lo que se agrega
+                      al Keycloak local y el script de la demo
 rendimiento/          la prueba de carga con k6 y sus resultados
 .github/workflows/    la integración continua
 docs/arquitectura.md  diagramas de contexto, de capas y del recorrido de un viaje
@@ -319,7 +333,7 @@ docs/decisiones/      registro de decisiones
 
 ## DevOps
 
-En cada PR y en cada cambio en `main`, GitHub Actions corre, en orden: las pruebas unitarias con SQLite, las pruebas de integración con PostgreSQL/Redis/RabbitMQ, el análisis estático de seguridad con [Bandit](https://bandit.readthedocs.io/) (`bandit -r app -ll`), las pruebas E2E del recorrido crítico contra la API real en contenedores ([m7-tarifas/tests_e2e/](m7-tarifas/tests_e2e/)) y, si todo pasó, la construcción y publicación de la imagen en GitHub Container Registry ([.github/workflows/m7.yml](.github/workflows/m7.yml)). Además, [CodeQL](.github/workflows/codeql.yml) analiza el código Python y los propios workflows en cada PR, en cada cambio en `main` y una vez por semana.
+En cada PR y en cada cambio en `main`, GitHub Actions corre, en orden: las pruebas unitarias con SQLite, las pruebas de integración con PostgreSQL/Redis/RabbitMQ, el análisis estático de seguridad con [Bandit](https://bandit.readthedocs.io/) (`bandit -r app -ll`), las pruebas E2E del recorrido crítico contra la API real en contenedores ([m7-tarifas/tests_e2e/](m7-tarifas/tests_e2e/)) y, si todo pasó, la construcción y publicación de la imagen en GitHub Container Registry ([.github/workflows/m7.yml](.github/workflows/m7.yml)). En paralelo, corre las pruebas de la [pantalla del cliente](#pantalla-del-cliente) y construye su imagen. Además, [CodeQL](.github/workflows/codeql.yml) analiza el código Python y los propios workflows en cada PR, en cada cambio en `main` y una vez por semana.
 
 ### Observabilidad (OpenTelemetry → Grafana Cloud)
 
@@ -346,3 +360,4 @@ Cada corrida guarda su resumen en `rendimiento/resultados/<nivel>.json` (no se v
 - [0001. Python y FastAPI](docs/decisiones/0001-python-fastapi.md)
 - [0002. M7 cobra los viajes con los eventos de M6 por RabbitMQ](docs/decisiones/0002-rabbitmq-eventos-de-m6.md)
 - [0003. Redis guarda la regla de tarifa activa para las estimaciones](docs/decisiones/0003-redis-regla-activa.md)
+- [0004. La pantalla del cliente se hace con React y keycloak-js, como el ejemplo de la cátedra](docs/decisiones/0004-pantalla-del-cliente.md)

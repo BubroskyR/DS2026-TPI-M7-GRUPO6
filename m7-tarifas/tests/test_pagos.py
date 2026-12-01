@@ -250,7 +250,8 @@ def test_listar_pagos_con_filtros(cliente):
     ).json()
     pendientes = cliente.get(PAGOS, params={"estado": "pendiente"}).json()
 
-    assert [p["id"] for p in todos["items"]] == [en_efectivo["id"], con_tarjeta["id"]]
+    # Del más nuevo al más viejo.
+    assert [p["id"] for p in todos["items"]] == [con_tarjeta["id"], en_efectivo["id"]]
     assert todos["total_elementos"] == 2
     assert [p["id"] for p in del_viaje["items"]] == [con_tarjeta["id"]]
     assert [p["id"] for p in del_cliente["items"]] == [en_efectivo["id"]]
