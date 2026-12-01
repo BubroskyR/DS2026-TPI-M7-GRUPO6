@@ -34,7 +34,7 @@ class ViajeDeM6(Base):
     __tablename__ = "viajes_de_m6"
 
     viaje_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    # auto o moto (M6 dice CAR o MOTORCYCLE).
+    # auto o moto (M6 dice CAR o MOTORCYCLE, o AUTO o MOTO).
     tipo_vehiculo: Mapped[str] = mapped_column(String(10))
     cliente_id: Mapped[uuid.UUID]
     reserva_id: Mapped[uuid.UUID | None]
