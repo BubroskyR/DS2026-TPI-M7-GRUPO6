@@ -21,7 +21,7 @@ El formato de los eventos es el del contrato oficial de M6 (`contratos/contratos
 | `TripCompleted` | `tripId`, `clientId`, `driverId`, `vehicleType`, `closure.distanceKm`, `closure.durationSeconds` | Calcula la tarifa final con la distancia y la duración exacta, y registra el pago por ese total. El pago no lleva método: M7 usa el medio predeterminado del cliente y, si no tiene, efectivo (contrato 1.1.0). El conductor (`driverId`) es el beneficiario |
 | `TripCancelled` | `tripId`, `clientId`, `cancelledBy`, `reason`, `previousState` | Registra el cargo por cancelación si el cliente canceló con el conductor ya en el lugar (`CLIENT` desde `DRIVER_ARRIVED`) o si el conductor canceló porque el cliente no se presentó (`DRIVER` con `CLIENT_NO_SHOW`). Es la regla que acordamos con M6 (Grupo 5). En los demás casos no hay cargo |
 
-`CAR` es `auto` y `MOTORCYCLE` es `moto`. Los demás eventos de M6 no le sirven a M7, y su cola no los recibe.
+`CAR` y `AUTO` son `auto`, y `MOTORCYCLE` y `MOTO` son `moto`. El contrato oficial de M6 dice `CAR` y `MOTORCYCLE` (así los manda el Grupo 5), y el Grupo 12 manda `AUTO` y `MOTO`, como los demás módulos: M7 acepta los cuatro, en mayúsculas o minúsculas. Los demás eventos de M6 no le sirven a M7, y su cola no los recibe.
 
 #### Cómo se procesan
 
