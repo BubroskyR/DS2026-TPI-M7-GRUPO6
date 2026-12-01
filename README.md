@@ -1,6 +1,6 @@
 # M7: Tarifas, Pagos y Liquidaciones (Grupo 6)
 
-Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI 2026 de Desarrollo de Software (UTN FRRe). Cumple el contrato que compartimos con el Grupo 11, que está en el submódulo `contratos`, en `contratos/contratos/m7_tarifas/openapi.yml`. Por ahora el submódulo apunta a la versión 1.1.0 del contrato, la del PR #19 de la cátedra (medios de pago del cliente), que todavía no se aceptó; cuando se acepte, vuelve a apuntar al contrato oficial.
+Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI 2026 de Desarrollo de Software (UTN FRRe). Cumple el contrato que compartimos con el Grupo 11, que está en el submódulo `contratos`, en `contratos/contratos/m7_tarifas/openapi.yml`. El submódulo apunta al contrato oficial de la cátedra, versión 1.1.0 (con los medios de pago del cliente).
 
 **Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token del Keycloak de la cátedra y su permiso. Además, M7 cobra los viajes que M6 publica por RabbitMQ, guarda en Redis la regla de tarifa activa, escribe sus logs en JSON y GitHub corre sus pruebas en cada cambio. Falta que el realm de la cátedra tenga los permisos de M7, y avisarle a M8 de los pagos y reembolsos.
 
