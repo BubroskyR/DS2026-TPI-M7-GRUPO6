@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     # Clave que manda la pasarela simulada en el encabezado X-Webhook-Secret.
     pasarela_webhook_secret: str | None = None
 
+    # Las páginas web que pueden llamar a M7 desde el navegador (CORS), separadas
+    # por comas. Por ejemplo, la pantalla del cliente: http://localhost:3000.
+    # Vacío: ninguna, como hasta ahora (los módulos no usan navegador).
+    cors_origenes: str = ""
+
     # Porcentaje de comisión de la plataforma en las liquidaciones (RF-7.8).
     comision_plataforma: Decimal = Decimal("0.20")
 
@@ -43,6 +48,11 @@ class Settings(BaseSettings):
     # Los nombres que propone el contrato de M6 hasta que el catálogo común diga otra cosa.
     eventos_m6_exchange: str = "m6.events"
     eventos_m6_cola: str = "m7.trips"
+
+
+def separar_origenes(texto: str) -> list[str]:
+    """"http://a, http://b" -> ["http://a", "http://b"]. Sin espacios ni elementos vacíos."""
+    return [origen.strip() for origen in texto.split(",") if origen.strip()]
 
 
 settings = Settings()

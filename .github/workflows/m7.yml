@@ -1,7 +1,8 @@
 # Integración continua de M7 (RNF-17): en cada PR y en cada subida a main,
 # GitHub corre las pruebas (RNF-07), el análisis estático con Bandit, las
 # pruebas E2E del recorrido crítico y construye la imagen de la API (RNF-04).
-# En main, además, publica la imagen en GitHub Container Registry.
+# En main, además, publica la imagen en GitHub Container Registry. También
+# prueba y construye la pantalla del cliente (RNF-15).
 name: M7
 
 on:
@@ -92,6 +93,7 @@ jobs:
           PASARELA_WEBHOOK_SECRET=ci-descartable
           RABBITMQ_PASSWORD=ci-descartable
           KEYCLOAK_ADMIN_PASSWORD=ci-descartable
+          CLAVE_USUARIOS_PRUEBA=ci-descartable
           AUTH_DISABLED=true
           EOF
       - name: Levantar la API (m7-db, m7-redis, m7-api)
@@ -122,6 +124,31 @@ jobs:
       - name: Apagar el entorno E2E
         if: always()
         run: docker compose down -v
+
+  pantalla:
+    name: Pruebas e imagen de la pantalla del cliente
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: m7-pantalla
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: m7-pantalla/package-lock.json
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+      # GitHub define CI=true: las pruebas corren una vez y una advertencia
+      # del código hace fallar el build.
+      - name: Pruebas
+        run: npm test -- --watchAll=false
+      - name: Construir la pantalla
+        run: npm run build
+      - name: Construir la imagen
+        run: docker build -t m7-pantalla:ci .
 
   imagen:
     name: Imagen de la API

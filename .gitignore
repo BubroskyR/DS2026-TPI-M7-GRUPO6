@@ -16,3 +16,7 @@ rendimiento/resultados/*.json
 .vscode/
 .idea/
 .DS_Store
+
+# Pantalla del cliente (npm install y npm run build)
+node_modules/
+m7-pantalla/build/

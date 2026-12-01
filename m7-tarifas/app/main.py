@@ -4,10 +4,12 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models  # noqa: F401  (registra las tablas antes de crearlas)
 from app.core import db, registro
+from app.core.config import separar_origenes, settings
 from app.core.cuerpo import ControlDeCuerpoMiddleware
 from app.core.errores import registrar_manejadores
 from app.core.request_id import RequestIdMiddleware, anotar_ids_de_la_ruta
@@ -31,7 +33,7 @@ async def ciclo_de_vida(app: FastAPI):
 
 app = FastAPI(
     title="M7: Tarifas, Pagos y Liquidaciones",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=ciclo_de_vida,
     dependencies=[Depends(anotar_ids_de_la_ruta)],
 )
@@ -39,6 +41,18 @@ app = FastAPI(
 # así el X-Request-Id también va en las respuestas 413 y 415.
 app.add_middleware(ControlDeCuerpoMiddleware)
 app.add_middleware(RequestIdMiddleware)
+# La pantalla del cliente (RNF-15) llama a M7 desde el navegador, y el navegador
+# solo se lo permite si M7 dice qué páginas pueden hacerlo (CORS). Se agrega
+# último para que las respuestas de error también lleven ese permiso.
+if origenes := separar_origenes(settings.cors_origenes):
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origenes,
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
+        # Los encabezados de la respuesta que la pantalla puede leer.
+        expose_headers=["Location", "Retry-After", "X-Request-Id"],
+    )
 registrar_manejadores(app)
 app.include_router(salud.router)
 app.include_router(tarifas.router)
