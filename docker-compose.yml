@@ -33,6 +33,8 @@ services:
       AUTH_DISABLED: ${AUTH_DISABLED:-false}
       PASARELA_WEBHOOK_SECRET: ${PASARELA_WEBHOOK_SECRET:?Falta PASARELA_WEBHOOK_SECRET en el .env}
       COMISION_PLATAFORMA: ${COMISION_PLATAFORMA:-0.20}
+      # true crea una regla de tarifa para auto y otra para moto al arrancar.
+      CARGAR_REGLAS_INICIALES: ${CARGAR_REGLAS_INICIALES:-false}
       # Caché de la regla activa (RNF-11). Si Redis no anda, la API usa la base.
       REDIS_URL: redis://m7-redis:6379/0
       # La pantalla del cliente llama a la API desde el navegador (CORS).
