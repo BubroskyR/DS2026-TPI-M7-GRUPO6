@@ -19,9 +19,9 @@ registró por HTTP (como hace el Grupo 5), el evento no los repite.
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,8 +35,14 @@ from app.services import pagos, tarifas
 
 # Así figura M6 en el historial de los pagos que registra por eventos (RF-7.7).
 M6 = Usuario(sub="m6-eventos", permisos=PERMISOS, roles=frozenset())
-# M6 nombra los vehículos en inglés.
-TIPOS_DE_VEHICULO = {"CAR": "auto", "MOTORCYCLE": "moto"}
+# Cómo nombra M6 los vehículos: su contrato oficial dice CAR y MOTORCYCLE (así los
+# manda el Grupo 5), y el Grupo 12 manda AUTO y MOTO, como M2, M3, M4, M8 y M9.
+# M7 acepta los cuatro, en mayúsculas o minúsculas.
+TIPOS_DE_VEHICULO = {"CAR": "auto", "MOTORCYCLE": "moto", "AUTO": "auto", "MOTO": "moto"}
+TipoDeVehiculo = Annotated[
+    Literal["CAR", "MOTORCYCLE", "AUTO", "MOTO"],
+    BeforeValidator(lambda valor: valor.upper() if isinstance(valor, str) else valor),
+]
 
 
 class EventoNoProcesable(Exception):
@@ -63,7 +69,7 @@ class _Payload(BaseModel):
 
 class ViajeCreado(_Payload):
     clientId: uuid.UUID
-    vehicleType: Literal["CAR", "MOTORCYCLE"]
+    vehicleType: TipoDeVehiculo
     reservationId: uuid.UUID | None = None
 
 
@@ -76,7 +82,7 @@ class Cierre(_Payload):
 class ViajeTerminado(_Payload):
     clientId: uuid.UUID
     driverId: uuid.UUID
-    vehicleType: Literal["CAR", "MOTORCYCLE"]
+    vehicleType: TipoDeVehiculo
     closure: Cierre
 
 

@@ -138,6 +138,48 @@ def test_la_moto_usa_la_regla_de_moto_y_el_viaje_lleva_su_reserva(cliente):
     assert pago["reserva_id"] == reserva_id
 
 
+@pytest.mark.parametrize(
+    ("como_lo_manda_m6", "tipo_vehiculo"),
+    [
+        ("AUTO", "auto"),  # Grupo 12
+        ("MOTO", "moto"),  # Grupo 12
+        ("auto", "auto"),
+        ("Moto", "moto"),
+    ],
+)
+def test_acepta_auto_y_moto_ademas_de_car_y_motorcycle(cliente, como_lo_manda_m6, tipo_vehiculo):
+    # Solo hay regla para ese tipo de vehículo: si M7 lo tradujera mal, no habría cobro.
+    crear_regla(cliente, tipo_vehiculo=tipo_vehiculo)
+    viaje = Viaje(tipo_vehiculo=como_lo_manda_m6)
+
+    assert llega(viaje.creado(), viaje.terminado()) == [True, True]
+
+    [pago] = pagos_del_viaje(cliente, viaje.id)
+    assert pago["monto"] == 2090
+
+
+def test_con_auto_la_cancelacion_tambien_cobra_el_cargo(cliente):
+    # Lo que trabó la prueba con el Grupo 12: sin TripCreated guardado no había cargo.
+    crear_regla(cliente)
+    viaje = Viaje(tipo_vehiculo="AUTO")
+    registrar_medio(cliente, viaje.cliente, "tarjeta")
+
+    assert llega(
+        viaje.creado(), viaje.cancelado("DRIVER", "CLIENT_NO_SHOW", "DRIVER_ARRIVED")
+    ) == [True, True]
+
+    [cargo] = pagos_del_viaje(cliente, viaje.id)
+    assert cargo["concepto"] == "cargo_cancelacion"
+    assert cargo["monto"] == 800
+
+
+def test_un_tipo_de_vehiculo_desconocido_va_a_fallidos(cliente):
+    crear_regla(cliente)
+    viaje = Viaje(tipo_vehiculo="BICICLETA")
+
+    assert llega(viaje.creado()) == [False]
+
+
 def test_un_evento_repetido_no_cobra_dos_veces(cliente):
     crear_regla(cliente)
     viaje = Viaje()
