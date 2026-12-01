@@ -44,6 +44,10 @@ CLIENTE = "CLIENTE"
 CONDUCTOR = "CONDUCTOR"
 OPERADOR = "OPERADOR"
 ROLES_DE_PERSONA = frozenset({CLIENTE, CONDUCTOR, OPERADOR})
+# El rol de los módulos, como en el contrato de M2 y el realm compartido del Grupo 1.
+SERVICIO = "SERVICIO"
+# Keycloak llama así al usuario de la cuenta de servicio de un cliente (client_credentials).
+PREFIJO_CUENTA_DE_SERVICIO = "service-account-"
 
 # Si Keycloak no contesta en este tiempo, M7 no se queda esperando.
 ESPERA_MAXIMA_SEGUNDOS = 3
@@ -57,10 +61,18 @@ class Usuario:
     sub: str
     permisos: frozenset[str]
     roles: frozenset[str]
+    # True si el token es de un módulo (su cuenta de servicio) y no de una persona.
+    es_modulo: bool = False
 
     @property
     def solo_lo_propio(self) -> bool:
-        """True si es una persona que no es operador: un cliente o un conductor."""
+        """True si es una persona que no es operador: un cliente o un conductor.
+
+        Un módulo nunca: algunos realms les dan a todas las cuentas el rol CLIENTE
+        por defecto, también a las cuentas de servicio de los módulos.
+        """
+        if self.es_modulo:
+            return False
         return bool(self.roles & ROLES_DE_PERSONA) and OPERADOR not in self.roles
 
     @property
@@ -122,10 +134,18 @@ def usuario_del_token(credenciales: HTTPAuthorizationCredentials | None) -> Usua
     roles = list(acceso.get("roles", [])) if isinstance(acceso, dict) else []
     if isinstance(datos.get("roles"), list):
         roles += datos["roles"]
+    roles_del_token = frozenset(str(rol).upper() for rol in roles if isinstance(rol, str))
+    # Es un módulo si tiene el rol SERVICIO o si es la cuenta de servicio de un
+    # cliente de Keycloak (los tokens que se piden con client_credentials).
+    usuario_keycloak = str(datos.get("preferred_username", ""))
+    es_modulo = SERVICIO in roles_del_token or usuario_keycloak.startswith(
+        PREFIJO_CUENTA_DE_SERVICIO
+    )
     return Usuario(
         sub=str(datos.get("sub") or datos.get("azp") or ""),
         permisos=frozenset(str(datos.get("scope", "")).split()),
-        roles=frozenset(str(rol).upper() for rol in roles if isinstance(rol, str)),
+        roles=roles_del_token,
+        es_modulo=es_modulo,
     )
 
 

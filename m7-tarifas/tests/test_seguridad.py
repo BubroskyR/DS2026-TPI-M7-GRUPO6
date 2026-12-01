@@ -325,6 +325,47 @@ def test_un_cliente_no_registra_pagos_cargos_ni_reembolsos(cliente, con_regla):
     assert [r.status_code for r in respuestas] == [403, 403, 403]
 
 
+def test_un_modulo_con_el_rol_cliente_por_defecto_sigue_siendo_un_modulo(cliente, con_regla):
+    # En el realm compartido del Grupo 1 todas las cuentas reciben CLIENTE por
+    # defecto, también la cuenta de servicio de M9 (grupo-09). Igual es un módulo:
+    # estima y registra el cargo por cancelar una reserva.
+    como_m9 = token(
+        "tarifas:read",
+        "pagos:write",
+        roles=["CLIENTE"],
+        preferred_username="service-account-grupo-09",
+    )
+    cargo = {
+        "reserva_id": str(uuid.uuid4()),
+        "cliente_id": str(uuid.uuid4()),
+        "tipo_vehiculo": "auto",
+        "metodo": "tarjeta",
+        "motivo": "Cancelada faltando menos de 60 minutos",
+    }
+
+    estimacion = cliente.post(
+        "/api/v1/tarifas/estimaciones",
+        json={"tipo_vehiculo": "auto", "distancia_km": 5, "duracion_estimada_min": 12},
+        headers=como_m9,
+    )
+    respuesta = cliente.post(
+        CARGOS, json=cargo, headers={**como_m9, "Idempotency-Key": cargo["reserva_id"]}
+    )
+
+    assert estimacion.status_code == 200, estimacion.text
+    assert respuesta.status_code == 201, respuesta.text
+
+
+def test_el_rol_servicio_es_de_un_modulo_aunque_tenga_cliente(cliente, con_regla):
+    pagar(cliente)
+    pagar(cliente)
+    como_modulo = token("pagos:read", roles=["CLIENTE", "SERVICIO"])
+
+    respuesta = cliente.get(PAGOS, headers=como_modulo)
+
+    assert respuesta.json()["total_elementos"] == 2
+
+
 def test_un_cliente_maneja_solo_sus_medios_de_pago(cliente):
     yo = str(uuid.uuid4())
     otro = str(uuid.uuid4())
