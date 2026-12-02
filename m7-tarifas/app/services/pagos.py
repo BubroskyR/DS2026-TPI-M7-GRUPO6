@@ -19,7 +19,7 @@ from app.models.medios_pago import MedioPago
 from app.models.pagos import MovimientoPago, Pago
 from app.models.tarifas import TarifaFinal
 from app.schemas import pagos as esquemas
-from app.services import medios_pago, pasarela
+from app.services import avisos_m8, medios_pago, pasarela
 from app.services.tarifas import regla_activa
 
 # Así figura en el historial lo que llega por el aviso de la pasarela.
@@ -31,13 +31,18 @@ def registrar_pago(
 ) -> tuple[dict, bool]:
     """Registra el pago de un viaje terminado, una sola vez por Idempotency-Key.
     Devuelve (pago, es_nuevo)."""
-    return ejecutar_una_vez(
+    pago, es_nuevo = ejecutar_una_vez(
         sesion,
         "crearPago",
         clave,
         datos.model_dump(mode="json"),
         lambda: _registrar_pago(sesion, datos, usuario),
     )
+    # En efectivo queda cobrado en el acto: se le avisa a M8, ya guardado el pago.
+    # Si se repite el pedido (misma Idempotency-Key), no se avisa otra vez.
+    if es_nuevo and pago["estado"] == "aprobado":
+        avisos_m8.avisar(avisos_m8.pago_capturado(pago))
+    return pago, es_nuevo
 
 
 def _registrar_pago(sesion: Session, datos: esquemas.PagoNuevo, usuario: Usuario) -> dict:
@@ -177,6 +182,9 @@ def procesar_aviso(sesion: Session, aviso: esquemas.AvisoPasarela) -> dict:
             pago.estado = "rechazado"
             anotar(sesion, pago, "rechazo", ACTOR_PASARELA)
         sesion.commit()
+        if pago.estado == "aprobado":
+            # Cobrado: se le avisa a M8, ya guardado el pago.
+            avisos_m8.avisar(avisos_m8.pago_capturado(respuesta(pago)))
     return respuesta(pago)
 
 
