@@ -33,4 +33,16 @@ El formato de los eventos es el del contrato oficial de M6 (`contratos/contratos
 
 ## Eventos que M7 manda
 
-Todavía ninguno. El contrato de M8 pide que M7 le avise por HTTP (`POST /api/v1/eventos`), no por RabbitMQ, los eventos `PAGO_CAPTURADO` y `REINTEGRO_REGISTRADO`. Para eso falta acordar con M8 de dónde sale el contacto del cliente, que M8 pide y M7 no tiene.
+Dos, a M8, por HTTP (`POST /api/v1/eventos`), como pide el contrato de M8. Están apagados de fábrica (`AVISAR_A_M8=false`).
+
+| Evento | Cuándo lo manda M7 | Importe |
+| --- | --- | --- |
+| `PAGO_CAPTURADO` | Un pago queda aprobado: en efectivo al registrarlo (por HTTP o por el `TripCompleted` de M6), con tarjeta o billetera cuando la pasarela lo aprueba | El monto del pago |
+| `REINTEGRO_REGISTRADO` | Se registra un reembolso de un pago | El monto reembolsado |
+
+- Los dos llevan `pagoId` y `viajeId` (M8 los exige). Un pago sin viaje no se avisa.
+- Como destinatario va solo `{ "usuarioId": <id del cliente>, "rol": "CLIENTE" }`: M7 no tiene el contacto del cliente, y los dos M8 (Grupos 7 y 10) lo completan ellos.
+- El `eventoId` sale siempre igual para el mismo pago o reembolso, así M8 no avisa dos veces.
+- Si M8 no responde, el pago no se frena ni se rompe: queda anotado en el log.
+
+El detalle está en el README, sección [Avisos a M8](../README.md#avisos-a-m8).

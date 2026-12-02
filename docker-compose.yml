@@ -18,14 +18,25 @@ x-otel-de-m7: &otel-de-m7
   OTEL_LOGS_EXPORTER: otlp
   OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
 
+# Avisos a M8 (Notificaciones). Los usan la API (pagos con tarjeta y reembolsos)
+# y el consumidor (pagos en efectivo de los viajes de M6). Apagados de fábrica.
+x-m8-de-m7: &m8-de-m7
+  AVISAR_A_M8: ${AVISAR_A_M8:-false}
+  M8_URL: ${M8_URL:-}
+  M8_CLIENT_ID: ${M8_CLIENT_ID:-}
+  M8_CLIENT_SECRET: ${M8_CLIENT_SECRET:-}
+  # Sin KEYCLOAK_TOKEN_URI, el token se pide al Keycloak de la red interna de Docker.
+  KEYCLOAK_TOKEN_URI: ${KEYCLOAK_TOKEN_URI:-}
+  KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/certs
+
 services:
   m7-api:
     build: ./m7-tarifas
-    image: m7-tarifas:0.4.0
+    image: m7-tarifas:0.5.0
     ports:
       - "8000:8000"
     environment:
-      <<: [*base-de-m7, *otel-de-m7]
+      <<: [*base-de-m7, *otel-de-m7, *m8-de-m7]
       # Los tokens se piden desde la computadora (localhost), pero la API baja
       # las claves de Keycloak por la red interna de Docker (keycloak:8080).
       KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/ds-2026-realm
@@ -50,10 +61,10 @@ services:
   m7-consumidor:
     # El mismo código que la API: escucha los eventos de M6 en RabbitMQ (RNF-10).
     build: ./m7-tarifas
-    image: m7-tarifas:0.4.0
+    image: m7-tarifas:0.5.0
     command: ["opentelemetry-instrument", "python", "-m", "app.eventos.consumidor"]
     environment:
-      <<: [*base-de-m7, *otel-de-m7]
+      <<: [*base-de-m7, *otel-de-m7, *m8-de-m7]
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-m7}:${RABBITMQ_PASSWORD:?Falta RABBITMQ_PASSWORD en el .env}@m7-rabbitmq:5672/%2F
       OTEL_SERVICE_NAME: m7-grupo06-consumidor
     depends_on:
