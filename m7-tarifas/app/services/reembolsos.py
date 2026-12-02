@@ -11,7 +11,7 @@ from app.core.paginacion import Paginacion, paginar
 from app.core.seguridad import Usuario
 from app.models.pagos import Pago, Reembolso
 from app.schemas import pagos as esquemas
-from app.services import pagos
+from app.services import avisos_m8, pagos
 
 # Solo se reembolsa lo que se cobró.
 REEMBOLSABLES = ("aprobado", "reembolsado_parcial")
@@ -28,13 +28,18 @@ def reembolsar(
     Devuelve (reembolso, es_nuevo)."""
     # El pago es parte de la solicitud: la misma clave para otro pago es otro cuerpo.
     cuerpo = {"pago_id": str(pago_id), **datos.model_dump(mode="json")}
-    return ejecutar_una_vez(
+    reembolso, es_nuevo = ejecutar_una_vez(
         sesion,
         "reembolsarPago",
         clave,
         cuerpo,
         lambda: _reembolsar(sesion, pago_id, datos, usuario),
     )
+    # Ya guardado el reembolso, se le avisa a M8. Si se repite el pedido, no.
+    if es_nuevo and avisos_m8.activado():
+        pago = pagos.respuesta(sesion.get(Pago, pago_id))
+        avisos_m8.avisar(avisos_m8.reintegro_registrado(pago, reembolso))
+    return reembolso, es_nuevo
 
 
 def _reembolsar(

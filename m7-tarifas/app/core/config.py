@@ -54,6 +54,22 @@ class Settings(BaseSettings):
     eventos_m6_exchange: str = "m6.events"
     eventos_m6_cola: str = "m7.trips"
 
+    # M8 (Notificaciones): M7 le avisa cada pago cobrado y cada reembolso, para
+    # que M8 le avise al cliente y arme el comprobante (app/services/avisos_m8.py).
+    # Apagado, M7 no le avisa nada a M8, como hasta ahora.
+    avisar_a_m8: bool = False
+    # Dónde está M8, sin la ruta. Por ejemplo, http://localhost:8088.
+    m8_url: str | None = None
+    # El cliente de Keycloak con el que M7 pide su token de módulo (rol SERVICIO
+    # para M8). Sin cliente, el aviso sale sin token (solo para un M8 local sin
+    # validación).
+    m8_client_id: str | None = None
+    m8_client_secret: str | None = None
+    # Dónde se pide ese token. Vacío: el mismo Keycloak de KEYCLOAK_JWKS_URI.
+    keycloak_token_uri: str | None = None
+    # Cuántos segundos espera M7 a M8 (y a Keycloak) antes de darse por vencido.
+    m8_timeout_segundos: float = 3.0
+
 
 def separar_origenes(texto: str) -> list[str]:
     """"http://a, http://b" -> ["http://a", "http://b"]. Sin espacios ni elementos vacíos."""

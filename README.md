@@ -2,7 +2,7 @@
 
 Servicio de tarifas, pagos y liquidaciones de la plataforma de movilidad del TPI 2026 de Desarrollo de Software (UTN FRRe). Cumple el contrato que compartimos con el Grupo 11, que está en el submódulo `contratos`, en `contratos/contratos/m7_tarifas/openapi.yml`. El submódulo apunta al contrato oficial de la cátedra, versión 1.1.0 (con los medios de pago del cliente).
 
-**Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token del Keycloak de la cátedra y su permiso. Además, M7 cobra los viajes que M6 publica por RabbitMQ, guarda en Redis la regla de tarifa activa, escribe sus logs en JSON, tiene una [pantalla para el cliente y el conductor](m7-pantalla/README.md) y GitHub corre sus pruebas en cada cambio. Falta que el realm de la cátedra tenga los permisos de M7, y avisarle a M8 de los pagos y reembolsos.
+**Estado:** responden las 26 rutas del contrato 1.1.0: tarifas, pagos, aviso de la pasarela, historial, cargos por cancelación, reembolsos, medios de pago, liquidaciones y saldos. Cada ruta valida el token del Keycloak de la cátedra y su permiso. Además, M7 cobra los viajes que M6 publica por RabbitMQ, guarda en Redis la regla de tarifa activa, escribe sus logs en JSON, tiene una [pantalla para el cliente y el conductor](m7-pantalla/README.md) y GitHub corre sus pruebas en cada cambio. También puede avisarle a M8 de cada pago cobrado y cada reembolso (apagado de fábrica, ver [Avisos a M8](#avisos-a-m8)). Falta que el realm de la cátedra tenga los permisos de M7.
 
 ## Integrantes
 
@@ -46,7 +46,7 @@ Según la consigna, M7 se encarga de la estimación, el cobro, la cancelación, 
 | M9 Reservas | Pide la estimación de una reserva y registra el cargo o el reembolso de una reserva cancelada |
 | M6 Viajes | Cuando el viaje termina, registra la tarifa final y el pago. Si una cancelación lleva cargo, lo registra. Lo puede hacer por HTTP o con sus eventos en RabbitMQ (ver [Eventos](#eventos)) |
 | M4 Ubicación | No la llama M7: la distancia y el tiempo los mandan M5, M6 y M9, que los obtienen de M4 |
-| M8 Notificaciones | Va a recibir de M7 los pagos aprobados y los reembolsos. Falta acordar con M8 de dónde sale el contacto del cliente |
+| M8 Notificaciones | M7 le avisa cada pago cobrado y cada reembolso, para que M8 le avise al cliente y arme el comprobante. Le manda solo el id del cliente: el contacto lo completa M8 (ver [Avisos a M8](#avisos-a-m8)) |
 | Pasarela de pago (simulada) | M7 le pide los cobros con tarjeta o billetera virtual, y ella avisa si los aprobó o los rechazó |
 | Operadores | Configuran las reglas de tarifa, hacen reembolsos y generan las liquidaciones |
 | Clientes | Registran sus medios de pago y consultan sus pagos, en la [pantalla del cliente](#pantalla-del-cliente) |
@@ -174,6 +174,32 @@ M7 escucha por RabbitMQ los eventos que publica M6 (RNF-10), con el formato del 
 Cada evento se procesa una sola vez, aunque llegue repetido (RNF-09). Si M6 ya registró el pago por HTTP, el evento no lo repite. Lo que no se puede procesar va a la cola `m7.trips.fallidos`. El detalle está en el [catálogo de eventos](docs/catalogo-eventos.md).
 
 Lo escucha `m7-consumidor`, un servicio aparte con el mismo código que la API. La consola de RabbitMQ está en http://localhost:15672 (usuario y clave del `.env`): ahí se puede publicar un evento a mano en `m6.events` para probar.
+
+## Avisos a M8
+
+Cuando un pago queda cobrado (en efectivo al registrarlo; con tarjeta o billetera, cuando la pasarela lo aprueba) y cuando se registra un reembolso, M7 le avisa a M8 por HTTP, como pide el contrato de M8: `POST /api/v1/eventos` con `PAGO_CAPTURADO` o `REINTEGRO_REGISTRADO`. M8 le avisa al cliente y arma el comprobante (RF-8.4).
+
+```json
+{
+  "eventoId": "…",
+  "tipo": "PAGO_CAPTURADO",
+  "origen": "M7",
+  "ocurridoEn": "2026-12-02T12:00:00Z",
+  "viajeId": "…",
+  "pagoId": "…",
+  "destinatarios": [{ "usuarioId": "<id del cliente>", "rol": "CLIENTE" }],
+  "detalle": { "importe": { "monto": 2090.0, "moneda": "ARS" } }
+}
+```
+
+- **Sin el contacto del cliente.** M7 no tiene su email ni su teléfono (son de M2). Los dos M8 (Grupos 7 y 10) aceptan el aviso solo con el id y el rol: el contacto lo completan ellos.
+- **Apagado de fábrica** (`AVISAR_A_M8=false`). Para prenderlo, completar en el `.env` `AVISAR_A_M8=true`, `M8_URL` y el cliente de Keycloak de M7 (`M8_CLIENT_ID`, `M8_CLIENT_SECRET`), y volver a levantar M7 (`docker compose up -d`).
+- **Nunca frena un pago.** El aviso sale en segundo plano, después de guardar el pago. Si M8 no contesta en 3 segundos (`M8_TIMEOUT_SEGUNDOS`) o responde un error, el pago queda igual y el problema se anota en el log.
+- **Una sola vez.** El mismo pago o reembolso manda siempre el mismo `eventoId`, la clave de idempotencia de M8. Un pago que se repite con la misma `Idempotency-Key`, o un aviso repetido de la pasarela, no vuelve a avisar.
+- **Token de módulo.** M7 pide su token a Keycloak con `client_credentials` y lo reutiliza hasta poco antes de que venza. M8 pide el rol `SERVICIO`, que los dos M8 le dan al rol `tarifas-be` de los clientes de M7 en el realm de la cátedra.
+- Un pago sin viaje (el cargo de una reserva cancelada) no se avisa: M8 exige `viajeId`.
+
+El código está en `m7-tarifas/app/services/avisos_m8.py`.
 
 ## Reglas de tarifa iniciales
 
@@ -315,6 +341,11 @@ La meta del recorrido crítico de M7 (RNF-16), cómo medirla con k6 y el último
 | `PASARELA_WEBHOOK_SECRET` | Clave que manda la pasarela simulada en `X-Webhook-Secret` |
 | `COMISION_PLATAFORMA` | Comisión de las liquidaciones (`0.20` es 20%) |
 | `CARGAR_REGLAS_INICIALES` | `true` crea al arrancar una regla de tarifa activa para auto y otra para moto, si no hay una. Para los grupos que prueban su integración. De fábrica `false`: M7 arranca sin reglas ([más abajo](#reglas-de-tarifa-iniciales)) |
+| `AVISAR_A_M8` | `true` le avisa a M8 cada pago cobrado y cada reembolso. De fábrica `false` ([Avisos a M8](#avisos-a-m8)) |
+| `M8_URL` | Dónde está M8, sin la ruta. Por ejemplo, `http://localhost:8088` |
+| `M8_CLIENT_ID`, `M8_CLIENT_SECRET` | El cliente de Keycloak con el que M7 pide su token para M8 (por ejemplo `grupo-06`). Sin cliente, el aviso sale sin token |
+| `KEYCLOAK_TOKEN_URI` | Dónde se pide ese token. Vacía, el mismo Keycloak de `KEYCLOAK_JWKS_URI` |
+| `M8_TIMEOUT_SEGUNDOS` | Cuánto espera M7 a M8 y a Keycloak antes de darse por vencido (3 de fábrica) |
 | `KEYCLOAK_ISSUER_URI`, `KEYCLOAK_JWKS_URI` | Quién emite los tokens y de dónde se bajan sus claves públicas. Ya vienen en `docker-compose.yml` |
 | `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Usuario y clave de RabbitMQ |
 | `REDIS_URL`, `RABBITMQ_URL` | Conexión a Redis y a RabbitMQ. Ya vienen en `docker-compose.yml`. Sin `REDIS_URL`, M7 funciona sin caché |
