@@ -201,6 +201,8 @@ Cuando un pago queda cobrado (en efectivo al registrarlo; con tarjeta o billeter
 
 El código está en `m7-tarifas/app/services/avisos_m8.py`.
 
+Para probarlo con el M8 del Grupo 7 en la misma computadora, un solo comando levanta los dos, hace un pago y un reembolso y muestra los comprobantes que armó M8: `./integracion/con-m8-grupo7.sh` ([cómo funciona y cómo hacerlo en Windows](docs/integracion-m8-grupo7.md)).
+
 ## Reglas de tarifa iniciales
 
 M7 arranca sin reglas de tarifa: las crea un operador con `POST /api/v1/tarifas/reglas` (permiso `tarifas:write`). Mientras no haya una regla activa para el tipo de vehículo, la estimación y la tarifa final responden 422 (`/errores/sin-regla-activa`).
@@ -370,9 +372,11 @@ m7-tarifas/           el servicio
 m7-pantalla/          la pantalla del cliente (React), su imagen, lo que se agrega
                       al Keycloak local y el script de la demo
 rendimiento/          la prueba de carga con k6 y sus resultados
+integracion/          el script que levanta M7 junto con el M8 del Grupo 7 y prueba los avisos
 .github/workflows/    la integración continua
 docs/arquitectura.md  diagramas de contexto, de capas y del recorrido de un viaje
 docs/catalogo-eventos.md  los eventos que M7 recibe y manda
+docs/integracion-m8-grupo7.md  cómo probar M7 junto con el M8 del Grupo 7
 docs/decisiones/      registro de decisiones
 ```
 
