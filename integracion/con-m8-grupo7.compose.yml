@@ -1,0 +1,11 @@
+# Lo usa integracion/con-m8-grupo7.sh junto con docker-compose.yml. Le enseña a
+# M7 el nombre host.docker.internal (la computadora vista desde un contenedor),
+# para llegar al M8 del Grupo 7 en el puerto 8088. Docker Desktop (Windows y
+# Mac) ya lo trae; Docker en Linux no.
+services:
+  m7-api:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  m7-consumidor:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
